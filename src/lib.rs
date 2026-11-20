@@ -50,7 +50,8 @@ pub fn register(hooks: &mut HookRegistry) {
         .register("Trip", Arc::new(trips::TripHook))
         .register("ProofOfDelivery", Arc::new(pod::ProofHook))
         .register("Vehicle", Arc::new(fleet::VehicleHook))
-        .register("FuelLog", Arc::new(fleet::FuelHook));
+        .register("FuelLog", Arc::new(fleet::FuelHook))
+        .register("VehicleService", Arc::new(fleet::ServiceHook));
     hooks.add_site("logistics", Arc::new(site::LogisticsSite));
 }
 

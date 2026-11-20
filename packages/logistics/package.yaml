@@ -1,8 +1,8 @@
 package: logistics
-version: 0.3.0
+version: 0.4.0
 label: Logistics
 description: "Depots, vehicles and drivers, trips dispatched with their stops in order and in their windows, deliveries and collections proved, and the fleet's fuel, services and costs"
-depends: [core, products, selling]
+depends: [core, products, selling, buying]
 field_prefix: logistics_
 
 overlays:
@@ -16,7 +16,7 @@ modules:
     label: Logistics
     icon: truck
     order: 53
-    items: [Trip, ProofOfDelivery, Vehicle, FuelLog, Driver, Depot]
+    items: [Trip, ProofOfDelivery, Vehicle, VehicleService, FuelLog, Driver, Depot]
 
 roles:
   - name: Fleet Dispatcher
@@ -28,6 +28,8 @@ roles:
       - {entity: Trip, read: true, write: true, create: true, export: true}
       - {entity: ProofOfDelivery, read: true, export: true}
       - {entity: FuelLog, read: true, write: true, create: true, export: true}
+      - {entity: VehicleService, read: true, write: true, create: true, export: true}
+      - {entity: Supplier, read: true}
       - {entity: Customer, read: true}
       - {entity: DeliveryNote, read: true}
   - name: Driver
@@ -38,6 +40,7 @@ roles:
       - {entity: Depot, read: true}
       - {entity: ProofOfDelivery, read: true}
       - {entity: FuelLog, read: true, create: true}
+      - {entity: VehicleService, read: true}
 
 personal_data:
   - {entity: Driver, match: email, phone: phone, name: full_name, erase: [full_name, email, phone, licence_number, licence_expires_on]}

@@ -34,11 +34,16 @@
     - name: serviced
       label: It Was Serviced
       permission: write
-      params: [{name: odometer_km, type: int, label: Odometer (km), required: true}, {name: next_service_on, type: date, label: Next Service On}]
+      params:
+        - {name: odometer_km, type: int, label: Odometer (km), required: true}
+        - {name: next_service_on, type: date, label: Next Service On}
+        - {name: work_done, type: text, label: Work Done}
+        - {name: cost, type: decimal, label: Cost}
+        - {name: supplier, type: link, to: Supplier, label: Supplier}
       contract:
         effect: transactional_action
-        returns: {type: object, properties: {service_due: {type: [boolean, "null"]}}}
-        completion: "The vehicle's odometer and its reading at the last service are the reading given, its next service day is the day given (none when left empty), and whether a service is due is worked out again, committed with this receipt"
+        returns: {type: object, properties: {service_due: {type: [boolean, "null"]}, service: {type: string, format: uuid, x-ferrum-link: VehicleService}}}
+        completion: "A service is in the vehicle's history with the reading, work, cost and supplier given; the vehicle's odometer and its reading at the last service are that reading and its next service day the day given (none when left empty), and whether a service is due is worked out again, committed with this receipt"
   list: {columns: [registration, vehicle_type, depot, capacity_kg, status, service_due], sort: registration asc}
 
 - name: Driver
@@ -215,3 +220,27 @@
     - {name: driver, type: link, to: Driver, in_filter: true}
     - {name: note, type: data}
   list: {columns: [vehicle, date, litres, cost, odometer_km], sort: date desc}
+
+- name: VehicleService
+  label: Vehicle Service
+  label_plural: Service History
+  kind: master
+  module: logistics
+  title_field: vehicle
+  description: What was done to a vehicle and when - a service, a repair or an inspection - with its reading, cost, supplier and bill. A service is recorded with It Was Serviced on the vehicle.
+  fields:
+    - {name: vehicle, type: link, to: Vehicle, required: true, in_list: true, in_filter: true}
+    - {name: date, type: date, required: true, default_expr: today, in_list: true, in_filter: true}
+    - {name: kind, type: select, options: [Service, Repair, Inspection], default: Repair, required: true, in_list: true, in_filter: true}
+    - {name: odometer_km, type: int, min: 0, label: Odometer (km), in_list: true}
+    - {name: work_done, type: text, label: Work Done}
+    - {name: cost, type: currency, min: "0", in_list: true}
+    - {name: supplier, type: link, to: Supplier, in_filter: true, description: "Who did the work"}
+    - {name: purchase_invoice, type: link, to: PurchaseInvoice, label: Bill, description: "The supplier's invoice for it, which books its cost"}
+    - {name: off_road_from, type: date, label: Off the Road From}
+    - {name: off_road_to, type: date, label: Back On the Road}
+    - {name: recorded_by, type: data, read_only: true, no_copy: true}
+  rules:
+    - {name: back_after_off, check: "doc.off_road_from == null || doc.off_road_to == null || doc.off_road_to >= doc.off_road_from", field: off_road_to, message: "is not before the day it came off the road"}
+  numbering: {template: "VSV-{YYYY}-{seq:5}"}
+  list: {columns: [number, vehicle, date, kind, odometer_km, cost], sort: date desc}
