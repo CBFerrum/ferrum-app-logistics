@@ -313,8 +313,27 @@ impl DocHook for TripHook {
                 let km = doc.get("distance_km").filter(|v| !v.is_null()).map(|_| d(doc, "distance_km"));
                 let cost = km.zip(rate).map(|(km, rate)| money((km * rate).round_dp(2)));
                 hc.kernel.set_values_tx(&system, hc.tx, "Trip", trip, obj(json!({"status": "Completed", "completed_at": now, "cost": cost}))).await?;
-                Ok(Some(json!({"status": "Completed", "cost": cost})))
+                // Its cost in the books where the settings say so; when the books refuse, the trip is completed all the same and says why.
+                let done = hc.kernel.get_tx(&system, hc.tx, "Trip", trip, false).await?;
+                let (entry, why) = match crate::books::post(hc, &done, None).await {
+                    Ok(crate::books::Posted::Entry(entry, _)) => (Some(entry), None),
+                    Ok(crate::books::Posted::Skipped(_)) => (None, None),
+                    // A busy database is not the books' refusal: the whole action runs again.
+                    Err(e @ (Error::Retryable(_) | Error::Db(_))) => return Err(e),
+                    Err(e) => (None, Some(e.to_string().chars().take(300).collect::<String>())),
+                };
+                if entry.is_some() || why.is_some() {
+                    hc.kernel.set_values_tx(&system, hc.tx, "Trip", trip, obj(json!({"cost_entry": entry, "cost_not_posted": why}))).await?;
+                }
+                Ok(Some(json!({"status": "Completed", "cost": cost, "cost_entry": entry, "cost_not_posted": why})))
             }
+            "post_cost" => match crate::books::post(hc, doc, crate::books::day(params.get("posting_date"))).await? {
+                crate::books::Posted::Skipped(why) => Err(Error::invalid(format!("its cost is not posted: {why}"))),
+                crate::books::Posted::Entry(entry, number) => {
+                    hc.kernel.set_values_tx(&system, hc.tx, "Trip", trip, obj(json!({"cost_entry": entry, "cost_not_posted": null}))).await?;
+                    Ok(Some(json!({"entity": "JournalEntry", "id": entry, "number": number, "cost": money(d(doc, "cost"))})))
+                }
+            },
             "record_proof" => crate::pod::record(hc, doc, params).await.map(Some),
             "cancel_trip" => {
                 if rows(doc, "stops").iter().any(|r| matches!(status(r, "Pending"), "Delivered" | "Collected")) {

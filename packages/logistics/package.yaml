@@ -1,9 +1,13 @@
 package: logistics
-version: 0.4.0
+version: 0.5.0
 label: Logistics
 description: "Depots, vehicles and drivers, trips dispatched with their stops in order and in their windows, deliveries and collections proved, and the fleet's fuel, services and costs"
 depends: [core, products, selling, buying]
 field_prefix: logistics_
+
+# ERP's operation a completed trip's cost is posted with (src/books.rs), at the version it was built for.
+uses:
+  - {capability: accounting.journal_entry.create, version: "^0.4"}
 
 overlays:
   - entity: Item
@@ -16,7 +20,7 @@ modules:
     label: Logistics
     icon: truck
     order: 53
-    items: [Trip, ProofOfDelivery, Vehicle, VehicleService, FuelLog, Driver, Depot]
+    items: [Trip, ProofOfDelivery, Vehicle, VehicleService, FuelLog, Driver, Depot, LogisticsSettings]
 
 roles:
   - name: Fleet Dispatcher
@@ -32,6 +36,8 @@ roles:
       - {entity: Supplier, read: true}
       - {entity: Customer, read: true}
       - {entity: DeliveryNote, read: true}
+      - {entity: LogisticsSettings, read: true}
+      - {entity: Company, read: true}
   - name: Driver
     description: Drives trips and records what happened at each stop.
     permissions:

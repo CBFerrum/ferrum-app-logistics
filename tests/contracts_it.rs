@@ -18,13 +18,15 @@ fn uid(v: &Value) -> Uuid {
     v.as_str().unwrap_or_else(|| panic!("not an id: {v}")).parse().unwrap()
 }
 
-const ACTIONS: [&str; 6] = [
+const ACTIONS: [&str; 8] = [
     "logistics.vehicle.serviced",
     "logistics.trip.plan_route",
     "logistics.trip.record_weight",
     "logistics.trip.dispatch",
     "logistics.trip.complete",
     "logistics.trip.cancel_trip",
+    "logistics.trip.record_proof",
+    "logistics.trip.post_cost",
 ];
 
 #[test]
@@ -44,7 +46,7 @@ async fn scenario() {
     let mut hooks = HookRegistry::default();
     ferrum_domain::register(&mut hooks);
     hooks.app("erp", &[], ferrum_app_erp::register);
-    ferrum_app_logistics::register(&mut hooks);
+    hooks.app("logistics", &[], ferrum_app_logistics::register);
     let k = Kernel::boot(db, catalog, hooks, KernelSettings::default(), None).await.expect("boot");
     ferrum_domain::maintenance(&k).await.expect("partitions");
     let tenant = k

@@ -107,6 +107,9 @@
     - {name: dispatched_at, type: datetime, read_only: true, no_copy: true}
     - {name: completed_at, type: datetime, read_only: true, no_copy: true}
     - {name: cost, type: currency, read_only: true, no_copy: true, in_list: true, description: "Its distance at the vehicle's cost per km, once it is completed"}
+    - {name: company, type: link, to: Company, default_expr: "user.default_company", in_filter: true, description: "Whose books its cost goes to"}
+    - {name: cost_entry, type: link, to: JournalEntry, read_only: true, no_copy: true, label: Cost Posted On}
+    - {name: cost_not_posted, type: data, read_only: true, no_copy: true, max_length: 300, in_filter: true, label: Why Its Cost Is Not Posted}
   actions:
     - name: plan_route
       label: Order the Stops
@@ -139,8 +142,18 @@
       condition: "doc.status == 'Dispatched'"
       contract:
         effect: transactional_action
-        returns: {type: object, properties: {status: {type: string, const: Completed}, cost: {type: [string, "null"]}}}
-        completion: "The trip is Completed with the moment it ended and its cost (its distance at the vehicle's cost per km, empty when either is unknown), committed with this receipt. It is not changed afterwards"
+        returns: {type: object, properties: {status: {type: string, const: Completed}, cost: {type: [string, "null"]}, cost_entry: {type: [string, "null"], format: uuid, x-ferrum-link: JournalEntry}, cost_not_posted: {type: [string, "null"]}}}
+        completion: "The trip is Completed with the moment it ended and its cost (its distance at the vehicle's cost per km, empty when either is unknown), committed with this receipt. It is not changed afterwards. Where the settings say so its cost is posted to the books in the same commit; when the books refuse, the trip is completed all the same and says why"
+    - name: post_cost
+      label: Post Its Cost
+      permission: write
+      condition: "doc.status == 'Completed' && doc.cost_entry == null && doc.cost != null"
+      params:
+        - {name: posting_date, type: date, label: Posting Date, description: "Left empty, the trip's day"}
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {entity: {type: string, const: JournalEntry}, id: {type: string, format: uuid, x-ferrum-link: JournalEntry}, number: {type: [string, "null"]}, cost: {type: string}}}
+        completion: "One submitted journal entry in the trip's company charges its cost to the freight account against the fleet costs applied account, and the trip names it, committed with this receipt. A trip is posted once"
     - name: record_proof
       label: Record a Stop's Proof
       permission: read
@@ -244,3 +257,20 @@
     - {name: back_after_off, check: "doc.off_road_from == null || doc.off_road_to == null || doc.off_road_to >= doc.off_road_from", field: off_road_to, message: "is not before the day it came off the road"}
   numbering: {template: "VSV-{YYYY}-{seq:5}"}
   list: {columns: [number, vehicle, date, kind, odometer_km, cost], sort: date desc}
+
+- name: LogisticsCostAccounts
+  label: Cost Accounts
+  kind: child
+  fields:
+    - {name: company, type: link, to: Company, required: true, in_list: true}
+    - {name: freight_account, type: link, to: Account, required: true, in_list: true, link_filters: {company: {from: company}, is_group: false}, label: Freight Account, description: "The expense a trip's cost is charged to"}
+    - {name: applied_account, type: link, to: Account, required: true, in_list: true, link_filters: {company: {from: company}, is_group: false}, label: Fleet Costs Applied Account, description: "What a trip's cost is credited to: it offsets the fleet's fuel, service and wage expenses as trips take them up"}
+    - {name: cost_center, type: link, to: CostCenter, link_filters: {company: {from: company}, is_group: false}}
+
+- name: LogisticsSettings
+  label: Logistics Settings
+  kind: settings
+  module: logistics
+  fields:
+    - {name: post_trip_costs, type: check, label: Post Trip Costs to the Books, description: "A completed trip's cost is posted as a journal entry in its company's books. Fuel logs are not posted: the supplier's bill books fuel"}
+    - {name: cost_accounts, type: table, of: LogisticsCostAccounts, label: Accounts by Company, description: "One row a company; a trip of a company without a row is not posted"}
