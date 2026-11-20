@@ -161,6 +161,44 @@ impl DocHook for FuelHook {
         "logistics.fuel"
     }
 
+    fn fills(&self) -> &'static [&'static str] {
+        &["vehicle", "source"]
+    }
+
+    /// A card statement's line names a card, not a vehicle: the vehicle holding the card is the one. A line with the
+    /// statement's own reference is a card line; a log typed by hand is as it was.
+    async fn before_validate(&self, hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
+        let trimmed = |doc: &Doc, k: &str| doc.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+        let (card, reference) = (trimmed(doc, "fuel_card"), trimmed(doc, "external_ref"));
+        doc.insert("fuel_card".into(), json!(card));
+        doc.insert("external_ref".into(), json!(reference));
+        doc.insert("source".into(), json!(if reference.is_some() { "Fuel Card" } else { "Entered" }));
+        let Some(card) = card else { return Ok(()) };
+        match id(doc, "vehicle") {
+            None => {
+                let found: Option<Uuid> = sqlx::query_scalar("select id from e_vehicle where tenant_id = $1 and fuel_card = $2")
+                    .bind(hc.ctx.tenant)
+                    .bind(&card)
+                    .fetch_optional(&mut **hc.tx)
+                    .await?;
+                let vehicle = found.ok_or_else(|| Error::field("fuel_card", "no vehicle holds this card"))?;
+                doc.insert("vehicle".into(), json!(vehicle.to_string()));
+            }
+            Some(vehicle) => {
+                let held: Option<String> = sqlx::query_scalar("select fuel_card from e_vehicle where tenant_id = $1 and id = $2")
+                    .bind(hc.ctx.tenant)
+                    .bind(vehicle)
+                    .fetch_optional(&mut **hc.tx)
+                    .await?
+                    .flatten();
+                if held.as_deref() != Some(card.as_str()) {
+                    return Err(Error::field("fuel_card", "is not this vehicle's card"));
+                }
+            }
+        }
+        Ok(())
+    }
+
     async fn validate(&self, _hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
         if d(doc, "litres") <= Decimal::ZERO {
             return Err(Error::field("litres", "is more than none"));
@@ -174,7 +212,22 @@ impl DocHook for FuelHook {
         Ok(())
     }
 
-    async fn validate_change(&self, hc: &mut HookCtx<'_>, _old: Option<&Doc>, doc: &Doc) -> Result<()> {
+    async fn validate_change(&self, hc: &mut HookCtx<'_>, old: Option<&Doc>, doc: &Doc) -> Result<()> {
+        // A line from a card statement is kept as it came: only its note and driver are changed by a person.
+        if let Some(o) = old.filter(|o| o.get("external_ref").is_some_and(|v| !v.is_null()))
+            && !hc.ctx.is_system
+        {
+            let same = |k: &str| match (o.get(k), doc.get(k)) {
+                (Some(a), Some(b)) if a == b => true,
+                (Some(a), Some(b)) => {
+                    matches!((a.as_str().and_then(|v| v.parse::<Decimal>().ok()), b.as_str().and_then(|v| v.parse::<Decimal>().ok())), (Some(x), Some(y)) if x == y)
+                }
+                (a, b) => a.is_none_or(Value::is_null) && b.is_none_or(Value::is_null),
+            };
+            if !["external_ref", "fuel_card", "vehicle", "litres", "cost"].into_iter().all(same) {
+                return Err(Error::invalid("a line from a card statement is kept as it came"));
+            }
+        }
         let (Some(vehicle), Some(km), Some(on)) = (id(doc, "vehicle"), int(doc.get("odometer_km")), day(doc.get("date"))) else { return Ok(()) };
         // The odometer never goes back: not below a reading on that day or before, nor above a later one.
         let (before, after): (Option<i64>, Option<i64>) = sqlx::query_as(

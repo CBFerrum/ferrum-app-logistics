@@ -30,6 +30,7 @@
     - {name: last_service_km, type: int, label: Last Service At (km)}
     - {name: service_due, type: check, read_only: true, no_copy: true, in_list: true, in_filter: true, description: "Its service is due by the day or by the kilometres"}
     - {name: cost_per_km, type: currency, label: Cost per km, description: "What a kilometre costs to run it: a completed trip's cost is its distance at this rate"}
+    - {name: fuel_card, type: data, unique: true, max_length: 40, label: Fuel Card, description: "The card's number as its statement gives it: a fuel line naming it is this vehicle's"}
   actions:
     - name: serviced
       label: It Was Serviced
@@ -232,6 +233,9 @@
     - {name: odometer_km, type: int, label: Odometer (km), in_list: true}
     - {name: driver, type: link, to: Driver, in_filter: true}
     - {name: note, type: data}
+    - {name: fuel_card, type: data, max_length: 40, label: Fuel Card, description: "Given instead of the vehicle by a card statement: the vehicle holding the card is found"}
+    - {name: external_ref, type: data, unique: true, no_copy: true, max_length: 140, label: Statement Reference, description: "The statement's own reference for this fill: loaded twice, kept once"}
+    - {name: source, type: select, options: [Entered, Fuel Card], default: Entered, read_only: true, no_copy: true, in_filter: true}
   list: {columns: [vehicle, date, litres, cost, odometer_km], sort: date desc}
 
 - name: VehicleService

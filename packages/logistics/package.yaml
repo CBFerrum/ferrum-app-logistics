@@ -1,5 +1,5 @@
 package: logistics
-version: 0.5.0
+version: 0.6.0
 label: Logistics
 description: "Depots, vehicles and drivers, trips dispatched with their stops in order and in their windows, deliveries and collections proved, and the fleet's fuel, services and costs"
 depends: [core, products, selling, buying]
@@ -31,7 +31,7 @@ roles:
       - {entity: Driver, read: true, write: true, create: true, export: true, read_groups: [identity], write_groups: [identity]}
       - {entity: Trip, read: true, write: true, create: true, export: true}
       - {entity: ProofOfDelivery, read: true, export: true}
-      - {entity: FuelLog, read: true, write: true, create: true, export: true}
+      - {entity: FuelLog, read: true, write: true, create: true, export: true, import: true}
       - {entity: VehicleService, read: true, write: true, create: true, export: true}
       - {entity: Supplier, read: true}
       - {entity: Customer, read: true}
@@ -50,3 +50,31 @@ roles:
 
 personal_data:
   - {entity: Driver, match: email, phone: phone, name: full_name, erase: [full_name, email, phone, licence_number, licence_expires_on]}
+
+# A fuel-card statement, pulled daily: described, not connected. A workspace points `base` at its card provider's
+# statement service, gives the key, edits the operation and the map to what that service answers, and turns it on
+# (Admin, Connections). Each line becomes one fuel log, once. No provider is named.
+connections:
+  - name: logistics_fuel_cards
+    label: Fuel-card statement
+    description:
+      base: "https://fuel-cards.example.invalid"
+      auth: {type: bearer, secret: api_key}
+      operations:
+        list_fills:
+          method: GET
+          path: /transactions
+          query: {since: "{{ inputs.since }}"}
+          inputs: [since]
+          error_at: /error
+      pulls:
+        - name: fills
+          operation: list_fills
+          every_minutes: 1440
+          items_at: /transactions
+          cursor: time
+          cursor_input: since
+          map:
+            entity: FuelLog
+            by: {external_ref: item.id}
+            set: {fuel_card: item.card, date: item.date, litres: item.litres, cost: item.amount, odometer_km: item.odometer}
