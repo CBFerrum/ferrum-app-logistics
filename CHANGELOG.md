@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1
+
+Package `logistics` 0.2.0. No database or interface change.
+
+- **Every action says what it promises.** Its six actions (`logistics.vehicle.serviced`, and `plan_route`, `record_weight`,
+  `dispatch`, `complete` and `cancel_trip` on a trip) carry a contract: their effect, what they return and what "done"
+  means, so a process or an agent that calls one knows the outcome. Nothing they do has changed.
+- `tests/contracts_it.rs`: each action's contract, a repeat under one key done once, a change without a key refused, a driver
+  refused a service.
+
 ## 0.5.0
 
 No database or interface change. Needs Ferrum 0.4.0 (apps' upkeep runs one workspace at a time, on whichever replica is free).

@@ -31,8 +31,14 @@
     - {name: service_due, type: check, read_only: true, no_copy: true, in_list: true, in_filter: true, description: "Its service is due by the day or by the kilometres"}
     - {name: cost_per_km, type: currency, label: Cost per km, description: "What a kilometre costs to run it: a completed trip's cost is its distance at this rate"}
   actions:
-    - {name: serviced, label: It Was Serviced, permission: write,
-       params: [{name: odometer_km, type: int, label: Odometer (km), required: true}, {name: next_service_on, type: date, label: Next Service On}]}
+    - name: serviced
+      label: It Was Serviced
+      permission: write
+      params: [{name: odometer_km, type: int, label: Odometer (km), required: true}, {name: next_service_on, type: date, label: Next Service On}]
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {service_due: {type: [boolean, "null"]}}}
+        completion: "The vehicle's odometer and its reading at the last service are the reading given, its next service day is the day given (none when left empty), and whether a service is due is worked out again, committed with this receipt"
   list: {columns: [registration, vehicle_type, depot, capacity_kg, status, service_due], sort: registration asc}
 
 - name: Driver
@@ -97,12 +103,47 @@
     - {name: completed_at, type: datetime, read_only: true, no_copy: true}
     - {name: cost, type: currency, read_only: true, no_copy: true, in_list: true, description: "Its distance at the vehicle's cost per km, once it is completed"}
   actions:
-    - {name: plan_route, label: Order the Stops, permission: write, condition: "doc.status == 'Planned'"}
-    - {name: record_weight, label: Record the Weighed Load, permission: write, condition: "doc.status == 'Planned'",
-       params: [{name: weight_kg, type: decimal, label: Weighed Load (kg), required: true}, {name: note, type: data, label: "Where and how it was weighed", required: true}]}
-    - {name: dispatch, label: Dispatch It, permission: write, condition: "doc.status == 'Planned'"}
-    - {name: complete, label: Complete It, permission: write, condition: "doc.status == 'Dispatched'"}
-    - {name: cancel_trip, label: Cancel It, permission: write, condition: "doc.status == 'Planned' || doc.status == 'Dispatched'"}
+    - name: plan_route
+      label: Order the Stops
+      permission: write
+      condition: "doc.status == 'Planned'"
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {distance_km: {type: [string, "null"]}, stops: {type: array, items: {type: [string, "null"]}}}}
+        completion: "The trip's stops are in the order they are visited (by when their windows open, nearest first among those opening together) and its distance is worked out again, committed with this receipt"
+    - name: record_weight
+      label: Record the Weighed Load
+      permission: write
+      condition: "doc.status == 'Planned'"
+      params: [{name: weight_kg, type: decimal, label: Weighed Load (kg), required: true}, {name: note, type: data, label: "Where and how it was weighed", required: true}]
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {measured_weight_kg: {type: string}}}
+        completion: "The weighed load, who weighed it, when and how are kept on the trip for the stops it has now; dispatch checks this weight against the vehicle while the stops stay the same"
+    - name: dispatch
+      label: Dispatch It
+      permission: write
+      condition: "doc.status == 'Planned'"
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {status: {type: string, const: Dispatched}}}
+        completion: "The trip is Dispatched with the moment it went out, and each delivery note it carries names the vehicle and Own fleet as its transporter, committed with this receipt"
+    - name: complete
+      label: Complete It
+      permission: write
+      condition: "doc.status == 'Dispatched'"
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {status: {type: string, const: Completed}, cost: {type: [string, "null"]}}}
+        completion: "The trip is Completed with the moment it ended and its cost (its distance at the vehicle's cost per km, empty when either is unknown), committed with this receipt. It is not changed afterwards"
+    - name: cancel_trip
+      label: Cancel It
+      permission: write
+      condition: "doc.status == 'Planned' || doc.status == 'Dispatched'"
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {status: {type: string, const: Cancelled}}}
+        completion: "The trip is Cancelled and its vehicle, driver and notes are free for another trip, committed with this receipt. The delivery notes keep the vehicle written on them at dispatch"
   # The database holds a vehicle, and a driver, to one trip out on a day, whoever writes.
   exclusion:
     - {fields: [vehicle], from: date, to: date, when_not: {status: [Planned, Completed, Cancelled]}, message: The vehicle is out on another trip that day}
