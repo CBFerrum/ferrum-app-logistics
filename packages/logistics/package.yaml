@@ -1,5 +1,5 @@
 package: logistics
-version: 0.2.0
+version: 0.3.0
 label: Logistics
 description: "Depots, vehicles and drivers, trips dispatched with their stops in order and in their windows, deliveries and collections proved, and the fleet's fuel, services and costs"
 depends: [core, products, selling]
@@ -26,7 +26,7 @@ roles:
       - {entity: Vehicle, read: true, write: true, create: true, export: true}
       - {entity: Driver, read: true, write: true, create: true, export: true, read_groups: [identity], write_groups: [identity]}
       - {entity: Trip, read: true, write: true, create: true, export: true}
-      - {entity: ProofOfDelivery, read: true, create: true, export: true}
+      - {entity: ProofOfDelivery, read: true, export: true}
       - {entity: FuelLog, read: true, write: true, create: true, export: true}
       - {entity: Customer, read: true}
       - {entity: DeliveryNote, read: true}
@@ -36,7 +36,7 @@ roles:
       - {entity: Trip, read: true}
       - {entity: Vehicle, read: true}
       - {entity: Depot, read: true}
-      - {entity: ProofOfDelivery, read: true, create: true}
+      - {entity: ProofOfDelivery, read: true}
       - {entity: FuelLog, read: true, create: true}
 
 personal_data:

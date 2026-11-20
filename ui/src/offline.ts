@@ -82,10 +82,9 @@ export function missing(outcome: string, receivedBy: string, photo: Blob | null,
   return photo || signature ? null : tr("Take a photo of the goods, or have them sign on the screen.");
 }
 
-/** The proof's record, its photo and signature stored. */
-export function proofRecord(p: Proof): Record<string, unknown> {
+/** What the trip's `record_proof` takes, its photo and signature stored. */
+export function proofParams(p: Proof): Record<string, unknown> {
   return {
-    trip: p.trip,
     stop: p.stop,
     outcome: p.outcome,
     received_by: p.received_by.trim() || null,
@@ -143,8 +142,8 @@ export const keptProofs = () =>
     () => [],
   );
 
-/** Sends a proof: its photo and signature stored first (once each), then its record, safe to send
- *  again. */
+/** Sends a proof: its photo and signature stored first (once each), then the trip's operation, safe to
+ *  send again (its key). */
 export async function sendProof(p: Proof): Promise<void> {
   if (p.photo && !p.photo_url) {
     const file = new File([p.photo], p.photo_name || "proof.jpg", { type: p.photo.type || "image/jpeg" });
@@ -155,7 +154,7 @@ export async function sendProof(p: Proof): Promise<void> {
     p.signature_url = (await uploadFile(new File([p.signature], "signature.png", { type: "image/png" }))).url;
     await keepProof(p).catch(() => {});
   }
-  await api.post(docPath("ProofOfDelivery"), proofRecord(p), { idempotencyKey: p.key });
+  await api.post(docPath("Trip", p.trip, "actions", "record_proof"), proofParams(p), { idempotencyKey: p.key });
 }
 
 let flushing: Promise<number> | null = null;

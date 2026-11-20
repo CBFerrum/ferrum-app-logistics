@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "@ferrum/client";
 import type { OfflineEnv } from "@ferrum/client";
 import { outcomes, windowLabel } from "./Drive";
 import { progress, TRIP_TONES } from "./Home";
-import { loadTrips, missing, overlay, proofRecord, unreachable, type Proof } from "./offline";
+import { loadTrips, missing, overlay, proofParams, sendProof, unreachable, type Proof } from "./offline";
 
 /** A device that may keep things: a lease until next year, and storage in memory. */
 function device(): OfflineEnv & { storage: Storage } {
@@ -63,8 +64,7 @@ describe("working offline", () => {
   });
 
   it("sends a proof with when it happened and its stored photo or signature", () => {
-    expect(proofRecord(proof(2, { photo_url: "/files/door.jpg", note: "  " }))).toEqual({
-      trip: "t1",
+    expect(proofParams(proof(2, { photo_url: "/files/door.jpg", note: "  " }))).toEqual({
       stop: 2,
       outcome: "Delivered",
       received_by: "Bo",
@@ -73,7 +73,16 @@ describe("working offline", () => {
       signature: null,
       happened_at: "2026-11-06T09:30:00.000Z",
     });
-    expect(proofRecord(proof(3, { signature_url: "/files/signature.png" }))).toMatchObject({ photo: null, signature: "/files/signature.png" });
+    expect(proofParams(proof(3, { signature_url: "/files/signature.png" }))).toMatchObject({ photo: null, signature: "/files/signature.png" });
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("sends a proof to its trip's operation, under its key", async () => {
+    const post = vi.spyOn(api, "post").mockResolvedValue({});
+    await sendProof(proof(2, { photo_url: "/files/door.jpg" }));
+    expect(post).toHaveBeenCalledOnce();
+    expect(post).toHaveBeenCalledWith("/api/v1/Trip/t1/actions/record_proof", expect.objectContaining({ stop: 2, outcome: "Delivered" }), { idempotencyKey: "key-2" });
   });
 
   it("shows a kept proof on its pending stop only", () => {

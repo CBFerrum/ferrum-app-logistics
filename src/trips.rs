@@ -315,6 +315,7 @@ impl DocHook for TripHook {
                 hc.kernel.set_values_tx(&system, hc.tx, "Trip", trip, obj(json!({"status": "Completed", "completed_at": now, "cost": cost}))).await?;
                 Ok(Some(json!({"status": "Completed", "cost": cost})))
             }
+            "record_proof" => crate::pod::record(hc, doc, params).await.map(Some),
             "cancel_trip" => {
                 if rows(doc, "stops").iter().any(|r| matches!(status(r, "Pending"), "Delivered" | "Collected")) {
                     return Err(Error::invalid("some of this trip is delivered or collected: complete it, failing the rest"));

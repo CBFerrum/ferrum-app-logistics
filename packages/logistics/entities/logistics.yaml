@@ -136,6 +136,33 @@
         effect: transactional_action
         returns: {type: object, properties: {status: {type: string, const: Completed}, cost: {type: [string, "null"]}}}
         completion: "The trip is Completed with the moment it ended and its cost (its distance at the vehicle's cost per km, empty when either is unknown), committed with this receipt. It is not changed afterwards"
+    - name: record_proof
+      label: Record a Stop's Proof
+      permission: read
+      condition: "doc.status == 'Dispatched'"
+      condition_message: "The trip is not out: dispatch it first"
+      params:
+        - {name: stop, type: int, label: Stop, required: true, description: "The stop's place in the trip"}
+        - {name: outcome, type: select, label: What Happened, required: true, options: [Delivered, Collected, Refused, Damaged, Not Home]}
+        - {name: received_by, type: data, label: Received or Handed Over By, description: "Who took the goods, or handed over those collected"}
+        - {name: signature, type: data, label: Signature, description: "The address of an uploaded image, as /api/files gives it"}
+        - {name: photo, type: data, label: Photo, description: "The address of an uploaded image, as /api/files gives it"}
+        - {name: note, type: text, label: Note}
+        - {name: happened_at, type: data, label: When It Happened, description: "A date and time, as the driver's phone had it, for a proof sent later. Left empty, now"}
+        - {name: latitude, type: decimal, label: Latitude}
+        - {name: longitude, type: decimal, label: Longitude}
+      contract:
+        effect: transactional_action
+        returns:
+          type: object
+          properties:
+            entity: {type: string, const: ProofOfDelivery}
+            id: {type: string, format: uuid, x-ferrum-link: ProofOfDelivery}
+            stop: {type: integer}
+            status: {type: string, enum: [Delivered, Collected, Failed]}
+            late: {type: boolean}
+            return_note: {type: [string, "null"], format: uuid, x-ferrum-link: DeliveryNote}
+        completion: "The proof is kept as recorded and the stop is Delivered, Collected or Failed with when it happened and whether that was after its window closed. A collection's return delivery note is submitted, so its goods are back in stock. All committed with this receipt; none of it is undone"
     - name: cancel_trip
       label: Cancel It
       permission: write

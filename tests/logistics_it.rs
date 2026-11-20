@@ -58,6 +58,17 @@ impl T {
     async fn act(&self, ctx: &Ctx, id: Uuid, action: &str) -> Result<Value, Error> {
         self.k.run_action(ctx, "Trip", id, action, Value::Null).await
     }
+    /// A stop's proof, recorded through the trip's operation (`params` carries `trip`).
+    async fn proof(&self, ctx: &Ctx, params: Value) -> Result<Value, Error> {
+        let mut params = params;
+        let trip = uid(&params.as_object_mut().unwrap().remove("trip").expect("a trip"));
+        self.k.run_action(ctx, "Trip", trip, "record_proof", params).await
+    }
+    /// The proof's record, once the operation has made it.
+    async fn proved(&self, ctx: &Ctx, params: Value) -> Doc {
+        let done = self.proof(ctx, params).await.unwrap_or_else(|e| panic!("record_proof: {e:?}"));
+        self.get("ProofOfDelivery", uid(&done["id"])).await
+    }
     async fn stops(&self, trip: Uuid) -> Vec<(i64, String, String)> {
         self.get("Trip", trip).await["stops"]
             .as_array()
@@ -323,45 +334,29 @@ async fn scenario() {
         v.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
         v
     };
-    refused(
-        t.k.insert(&eve, "ProofOfDelivery", obj(pod(1, "Delivered", json!({"received_by": "Bo", "photo": "/files/door.jpg"})))).await,
-        "forbidden",
-        "only the trip's driver",
-    );
-    refused(t.k.insert(&dan, "ProofOfDelivery", obj(pod(1, "Delivered", json!({"photo": "/files/door.jpg"})))).await, "invalid", "who took the goods");
-    refused(t.k.insert(&dan, "ProofOfDelivery", obj(pod(1, "Delivered", json!({"received_by": "Bo"})))).await, "invalid", "signature or a photo");
-    refused(
-        t.k.insert(&dan, "ProofOfDelivery", obj(pod(9, "Delivered", json!({"received_by": "Bo", "photo": "/files/door.jpg"})))).await,
-        "invalid",
-        "no stop 9",
-    );
-    let first = t.insert(&dan, "ProofOfDelivery", pod(1, "Delivered", json!({"received_by": "Bo", "signature": "/files/sig-bo.png"}))).await;
+    refused(t.proof(&eve, pod(1, "Delivered", json!({"received_by": "Bo", "photo": "/files/door.jpg"}))).await, "forbidden", "only the trip's driver");
+    refused(t.proof(&dan, pod(1, "Delivered", json!({"photo": "/files/door.jpg"}))).await, "invalid", "who took the goods");
+    refused(t.proof(&dan, pod(1, "Delivered", json!({"received_by": "Bo"}))).await, "invalid", "signature or a photo");
+    refused(t.proof(&dan, pod(9, "Delivered", json!({"received_by": "Bo", "photo": "/files/door.jpg"}))).await, "invalid", "no stop 9");
+    let first = t.proved(&dan, pod(1, "Delivered", json!({"received_by": "Bo", "signature": "/files/sig-bo.png"}))).await;
     assert_eq!(first["recorded_by"], "dan@fleet.test");
-    refused(
-        t.k.insert(&dan, "ProofOfDelivery", obj(pod(1, "Delivered", json!({"received_by": "Bo", "photo": "/files/again.jpg"})))).await,
-        "invalid",
-        "is delivered already",
-    );
+    refused(t.proof(&dan, pod(1, "Delivered", json!({"received_by": "Bo", "photo": "/files/again.jpg"}))).await, "invalid", "is delivered already");
     refused(
         t.k.update(&a, "ProofOfDelivery", uid(&first["id"]), obj(json!({"received_by": "Someone else"})), None).await,
         "invalid",
         "kept as it was recorded",
     );
-    t.insert(&dan, "ProofOfDelivery", pod(2, "Not Home", json!({"note": "Shut for lunch"}))).await;
+    t.proved(&dan, pod(2, "Not Home", json!({"note": "Shut for lunch"}))).await;
     let s = t.stops(t1_id).await;
     assert_eq!((s[0].2.as_str(), s[1].2.as_str(), s[2].2.as_str()), ("Delivered", "Failed", "Pending"));
     refused(t.act(&dispatcher, t1_id, "complete").await, "invalid", "[3] have no proof");
     refused(t.act(&dispatcher, t1_id, "cancel_trip").await, "invalid", "some of this trip is delivered");
-    t.insert(&dispatcher, "ProofOfDelivery", pod(3, "Delivered", json!({"received_by": "Cy", "photo": "/files/cy.jpg"}))).await;
+    t.proved(&dispatcher, pod(3, "Delivered", json!({"received_by": "Cy", "photo": "/files/cy.jpg"}))).await;
     t.act(&dispatcher, t1_id, "complete").await.expect("complete");
     let done = t.get("Trip", t1_id).await;
     assert!((dec(&done["cost"]) - dec(&done["distance_km"]) * 12.5).abs() < 0.006, "its distance at VAN-1's rate: {}", done["cost"]);
     refused(t.k.update(&dispatcher, "Trip", t1_id, obj(json!({"date": "2026-11-11"})), None).await, "invalid", "a completed trip is not changed");
-    refused(
-        t.k.insert(&dispatcher, "ProofOfDelivery", obj(json!({"trip": busy.to_string(), "stop": 1, "outcome": "Not Home"}))).await,
-        "invalid",
-        "is not out",
-    );
+    refused(t.proof(&dispatcher, json!({"trip": busy.to_string(), "stop": 1, "outcome": "Not Home"})).await, "invalid", "is not out");
     // Its notes are free again once it is done: another trip may take one back out.
     t.insert(
         &dispatcher,
@@ -413,23 +408,23 @@ async fn scenario() {
     t.act(&dispatcher, round, "dispatch").await.expect("out on another day");
     let proof =
         |stop: i64, outcome: &str| json!({"trip": round.to_string(), "stop": stop, "outcome": outcome, "received_by": "Ana", "photo": "/files/ana.jpg"});
-    refused(t.k.insert(&dan, "ProofOfDelivery", obj(proof(2, "Delivered"))).await, "invalid", "stop 2 is a collection: it is collected, not delivered");
-    refused(t.k.insert(&dan, "ProofOfDelivery", obj(proof(1, "Collected"))).await, "invalid", "stop 1 is a delivery: it is delivered, not collected");
+    refused(t.proof(&dan, proof(2, "Delivered")).await, "invalid", "stop 2 is a collection: it is collected, not delivered");
+    refused(t.proof(&dan, proof(1, "Collected")).await, "invalid", "stop 1 is a delivery: it is delivered, not collected");
     assert_eq!(t.get("DeliveryNote", ret).await["docstatus"].as_i64(), Some(0), "in draft until the goods are collected");
     // A proof says when it happened, by the phone: not later than now, nor before the trip went out.
     let when = |at: &str| {
         let mut v = proof(2, "Collected");
         v["happened_at"] = json!(at);
-        obj(v)
+        v
     };
-    refused(t.k.insert(&dan, "ProofOfDelivery", when("2099-01-01T09:00:00Z")).await, "invalid", "is later than now");
-    refused(t.k.insert(&dan, "ProofOfDelivery", when("2026-01-05T09:30:00Z")).await, "invalid", "is before the trip went out");
-    let collected = t.insert(&dan, "ProofOfDelivery", proof(2, "Collected")).await;
+    refused(t.proof(&dan, when("2099-01-01T09:00:00Z")).await, "invalid", "is later than now");
+    refused(t.proof(&dan, when("2026-01-05T09:30:00Z")).await, "invalid", "is before the trip went out");
+    let collected = t.proved(&dan, proof(2, "Collected")).await;
     assert!(collected["happened_at"].is_string(), "now, when the phone says nothing");
     assert_eq!(t.get("DeliveryNote", ret).await["docstatus"].as_i64(), Some(1), "the return note submitted: the goods are back");
     refused(t.act(&dispatcher, round, "cancel_trip").await, "invalid", "delivered or collected");
-    t.insert(&dan, "ProofOfDelivery", proof(1, "Delivered")).await;
-    t.insert(&dan, "ProofOfDelivery", json!({"trip": round.to_string(), "stop": 3, "outcome": "Not Home"})).await;
+    t.proved(&dan, proof(1, "Delivered")).await;
+    t.proved(&dan, json!({"trip": round.to_string(), "stop": 3, "outcome": "Not Home"})).await;
     let stops = t.get("Trip", round).await["stops"].as_array().unwrap().clone();
     let seen: Vec<(&str, bool)> = stops.iter().map(|s| (s["status"].as_str().unwrap(), s["late"].as_bool().unwrap_or(false))).collect();
     assert_eq!(stops[1]["delivered_at"], collected["happened_at"], "the stop is done when its proof says");
