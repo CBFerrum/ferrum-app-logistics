@@ -10,6 +10,9 @@
     - {name: address, type: text}
     - {name: latitude, type: decimal, description: "Degrees north, for ordering a trip's stops"}
     - {name: longitude, type: decimal, description: "Degrees east"}
+    - {name: opens_at, type: data, default: "08:00", label: Opens At, description: "HH:MM: when a vehicle may leave it"}
+    - {name: closes_at, type: data, default: "18:00", label: Closes At, description: "HH:MM: when its vehicles are back"}
+    - {name: stop_minutes, type: int, min: 0, default: 5, label: Minutes a Stop Takes, description: "What a stop takes when it says nothing of its own"}
   list: {columns: [depot_name], sort: depot_name asc}
 
 - name: Vehicle
@@ -23,6 +26,8 @@
     - {name: vehicle_type, type: select, options: [Van, Truck, Car, Bike], default: Van, in_list: true, in_filter: true}
     - {name: depot, type: link, to: Depot, in_list: true, in_filter: true}
     - {name: capacity_kg, type: decimal, required: true, label: Capacity (kg), in_list: true}
+    - {name: capacity_m3, type: decimal, min: "0", label: Capacity (m3), description: "What its load space holds; empty: volume is not checked"}
+    - {name: capacity_pallets, type: int, min: 0, label: Capacity (pallets), description: "How many pallets it takes; empty: pallets are not counted against it"}
     - {name: status, type: select, options: [Available, Off Road], default: Available, in_list: true, in_filter: true, description: "Off road: in for service or repair, and not dispatched"}
     - {name: next_service_on, type: date}
     - {name: odometer_km, type: int, label: Odometer (km), description: "The latest reading: fuel logs move it on, never back"}
@@ -79,6 +84,13 @@
     - {name: weight_kg, type: decimal, default: 0, label: Weight (kg), in_list: true}
     - {name: weight_unknown, type: check, read_only: true, no_copy: true, label: Weight Unknown, description: "Some of its goods have no weight on their item: it is not taken as nothing"}
     - {name: unweighed, type: data, read_only: true, no_copy: true, max_length: 500, label: Goods Without a Weight}
+    - {name: volume_m3, type: decimal, default: 0, min: "0", label: Volume (m3), description: "Left empty, its goods' from their items"}
+    - {name: volume_unknown, type: check, read_only: true, no_copy: true, label: Volume Unknown, description: "Some of its goods have no volume on their item: it is not taken as nothing"}
+    - {name: unmeasured, type: data, read_only: true, no_copy: true, max_length: 500, label: Goods Without a Volume}
+    - {name: pallets, type: int, min: 0, description: "Left empty, its goods' by their items' units to a pallet, each line on pallets of its own"}
+    - {name: service_minutes, type: int, min: 0, label: Minutes It Takes, description: "Left empty, the depot's"}
+    - {name: contact_email, type: email, description: "Who to tell at the stop"}
+    - {name: contact_phone, type: phone}
     - {name: status, type: select, options: [Pending, Delivered, Collected, Failed], default: Pending, read_only: true, in_list: true}
     - {name: delivered_at, type: datetime, read_only: true}
     - {name: late, type: check, read_only: true, description: "Its proof was recorded after its window closed"}
@@ -102,6 +114,8 @@
     - {name: stops, type: table, of: TripStop}
     - {name: total_weight, type: decimal, read_only: true, label: Load (kg), in_list: true, description: "What its stops weigh, as far as it is known"}
     - {name: weight_unknown, type: check, read_only: true, no_copy: true, label: Weight Unknown, in_list: true, description: "Some goods on it have no weight: it is weighed, and the weighing recorded, before it is dispatched"}
+    - {name: total_volume_m3, type: decimal, read_only: true, label: Volume (m3), description: "What its stops measure, as far as it is known"}
+    - {name: total_pallets, type: int, read_only: true, label: Pallets}
     - {name: measured_weight_kg, type: decimal, read_only: true, no_copy: true, label: Weighed Load (kg), description: "The load as weighed, which dispatch checks against the vehicle while it is of these stops"}
     - {name: measured_by, type: data, read_only: true, no_copy: true, label: Weighed By}
     - {name: measured_at, type: datetime, read_only: true, no_copy: true, label: Weighed At}

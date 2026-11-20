@@ -59,7 +59,7 @@ impl DocHook for TripHook {
     }
 
     fn fills(&self) -> &'static [&'static str] {
-        &["stops", "total_weight", "weight_unknown", "distance_km"]
+        &["stops", "total_weight", "weight_unknown", "total_volume_m3", "total_pallets", "distance_km"]
     }
 
     async fn before_validate(&self, hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
@@ -98,6 +98,49 @@ impl DocHook for TripHook {
                 }
             }
         }
+        // The same for volume and pallets (S6 L1): a stop with none typed takes its goods' from their items, unknown is not
+        // nothing, and each line takes the pallets it fills, rounded up (lines never share a pallet).
+        let whole = |r: &Doc, k: &str| r.get(k).and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok())).unwrap_or(0);
+        for r in stops.iter_mut() {
+            r.insert("volume_unknown".into(), json!(false));
+            r.insert("unmeasured".into(), Value::Null);
+        }
+        for r in stops.iter_mut() {
+            let (needs_volume, needs_pallets) = (d(r, "volume_m3") <= Decimal::ZERO, whole(r, "pallets") <= 0);
+            let Some(note) = id(r, "delivery_note").or_else(|| id(r, "return_note")).filter(|_| needs_volume || needs_pallets) else { continue };
+            let (volume, missing, pallets): (Option<Decimal>, Option<String>, Option<Decimal>) = sqlx::query_as(
+                "select sum(abs(coalesce(i.stock_qty, i.qty)) * coalesce((it.ext->>'logistics_volume_m3')::numeric, 0)), \
+                        string_agg(distinct it.item_name, ', ') filter (where coalesce((it.ext->>'logistics_volume_m3')::numeric, 0) <= 0), \
+                        sum(case when coalesce((it.ext->>'logistics_per_pallet')::numeric, 0) > 0 \
+                                 then ceil(abs(coalesce(i.stock_qty, i.qty)) / (it.ext->>'logistics_per_pallet')::numeric) else 0 end) \
+                 from e_delivery_note__items i join e_item it on it.tenant_id = i.tenant_id and it.id = i.item \
+                 where i.tenant_id = $1 and i.parent_id = $2",
+            )
+            .bind(hc.ctx.tenant)
+            .bind(note)
+            .fetch_one(&mut **hc.tx)
+            .await?;
+            if needs_volume {
+                match missing {
+                    Some(names) => {
+                        r.insert("volume_unknown".into(), json!(true));
+                        r.insert("unmeasured".into(), json!(names.chars().take(500).collect::<String>()));
+                    }
+                    None => {
+                        if let Some(m3) = volume.filter(|m3| *m3 > Decimal::ZERO) {
+                            r.insert("volume_m3".into(), money(m3));
+                        }
+                    }
+                }
+            }
+            if needs_pallets && let Some(n) = pallets.and_then(|p| p.to_i64()).filter(|n| *n > 0) {
+                r.insert("pallets".into(), json!(n));
+            }
+        }
+        let volume: Decimal = stops.iter().map(|r| d(r, "volume_m3")).sum();
+        let pallets: i64 = stops.iter().map(|r| whole(r, "pallets")).sum();
+        doc.insert("total_volume_m3".into(), money(volume));
+        doc.insert("total_pallets".into(), json!(pallets));
         let unknown = stops.iter().any(|r| r.get("weight_unknown") == Some(&json!(true)));
         let load: Decimal = stops.iter().map(|r| d(r, "weight_kg")).sum();
         let depot = match id(doc, "depot") {
@@ -431,6 +474,36 @@ async fn dispatchable(hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
     let capacity = v.2.unwrap_or_default();
     if load > capacity {
         return Err(Error::field("vehicle", format!("{} carries {} kg, and the load is {} kg", v.0, capacity.normalize(), load.normalize())));
+    }
+    // What its load space and pallets hold, where the vehicle says: an empty capacity is not checked.
+    let (cap_m3, cap_pallets): (Option<Decimal>, Option<i64>) =
+        sqlx::query_as("select capacity_m3, capacity_pallets from e_vehicle where tenant_id = $1 and id = $2")
+            .bind(tenant)
+            .bind(vehicle)
+            .fetch_one(&mut **hc.tx)
+            .await?;
+    if let Some(cap) = cap_m3.filter(|c| *c > Decimal::ZERO) {
+        let missing: Vec<String> = rows(doc, "stops").iter().filter_map(|r| s(r, "unmeasured").map(str::to_string)).collect();
+        if !missing.is_empty() {
+            return Err(Error::field(
+                "stops",
+                format!(
+                    "the volume of {} is not known, and {} states a volume capacity: give those items their volume, or type the stops'",
+                    missing.join(", "),
+                    v.0
+                ),
+            ));
+        }
+        let volume = d(doc, "total_volume_m3");
+        if volume > cap {
+            return Err(Error::field("vehicle", format!("{} holds {} m3, and the load is {} m3", v.0, cap.normalize(), volume.normalize())));
+        }
+    }
+    if let Some(cap) = cap_pallets.filter(|c| *c > 0) {
+        let pallets = doc.get("total_pallets").and_then(Value::as_i64).unwrap_or(0);
+        if pallets > cap {
+            return Err(Error::field("vehicle", format!("{} takes {cap} pallets, and the load is {pallets} pallets", v.0)));
+        }
     }
     let dr: (String, Option<String>, Option<chrono::NaiveDate>) =
         sqlx::query_as("select full_name, status, licence_expires_on from e_driver where tenant_id = $1 and id = $2")

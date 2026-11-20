@@ -1,5 +1,5 @@
 package: logistics
-version: 0.7.0
+version: 0.8.0
 label: Logistics
 description: "Depots, vehicles and drivers, trips dispatched with their stops in order and in their windows, deliveries and collections proved, and the fleet's fuel, services and costs"
 depends: [core, products, selling, buying]
@@ -12,6 +12,10 @@ uses:
 overlays:
   - entity: Item
     ops:
+      - {op: add_field, field: {name: logistics_volume_m3, type: decimal, label: Volume (m3),
+          description: "One unit's volume: a stop with no volume typed takes its goods' from it"}}
+      - {op: add_field, field: {name: logistics_per_pallet, type: int, label: Units to a Pallet,
+          description: "How many units go on one pallet: a stop with no pallets typed counts its goods' by it"}}
       - {op: add_field, field: {name: logistics_weight_kg, type: decimal, label: Weight (kg),
           description: "One unit's weight: a stop with no weight typed takes its goods' from it"}}
 
@@ -49,6 +53,7 @@ roles:
       - {entity: VehicleService, read: true}
 
 personal_data:
+  - {entity: Trip, match: stops.contact_email, erase: [contact_email, contact_phone]}
   - {entity: Driver, match: email, phone: phone, name: full_name, erase: [full_name, email, phone, licence_number, licence_expires_on]}
 
 # A fuel-card statement, pulled daily: described, not connected. A workspace points `base` at its card provider's
