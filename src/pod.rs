@@ -174,6 +174,13 @@ impl DocHook for ProofHook {
         let (on, time) = (local.date_naive().to_string(), local.format("%H:%M").to_string());
         let day = s(&trip, "date").unwrap_or_default().to_string();
         let mut back = None;
+        // A delivery tells the stop's customer, once: the moment is kept on the stop with its proof.
+        let told = match rows(&trip, "stops").into_iter().find(|r| r.get("sequence").and_then(Value::as_i64) == Some(n)) {
+            Some(stop) if outcome == "Delivered" && s(&stop, "told_delivered_at").is_none() => {
+                crate::notify::tell(hc, &trip, &stop, crate::notify::DELIVERED).await?
+            }
+            _ => None,
+        };
         let stops: Vec<Value> = rows(&trip, "stops")
             .into_iter()
             .map(|mut r| {
@@ -185,6 +192,9 @@ impl DocHook for ProofHook {
                     r.insert("status".into(), json!(outcome));
                     r.insert("delivered_at".into(), json!(at.to_rfc3339_opts(SecondsFormat::Millis, true)));
                     r.insert("late".into(), json!(late));
+                    if let Some(at) = &told {
+                        r.insert("told_delivered_at".into(), json!(at));
+                    }
                 }
                 Value::Object(r)
             })

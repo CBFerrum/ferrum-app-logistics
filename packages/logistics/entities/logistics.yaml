@@ -94,6 +94,8 @@
     - {name: status, type: select, options: [Pending, Delivered, Collected, Failed], default: Pending, read_only: true, in_list: true}
     - {name: delivered_at, type: datetime, read_only: true}
     - {name: late, type: check, read_only: true, description: "Its proof was recorded after its window closed"}
+    - {name: told_out_at, type: datetime, read_only: true, no_copy: true, label: Told It Is Out, description: "When its customer was told the trip is out: once"}
+    - {name: told_delivered_at, type: datetime, read_only: true, no_copy: true, label: Told It Was Delivered, description: "When its customer was told it was delivered: once"}
 
 - name: Trip
   label: Trip

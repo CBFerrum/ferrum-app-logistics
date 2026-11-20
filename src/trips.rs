@@ -356,6 +356,8 @@ impl DocHook for TripHook {
                 for note in rows(doc, "stops").iter().filter_map(|r| id(r, "delivery_note")) {
                     hc.kernel.set_values_tx(&system, hc.tx, "DeliveryNote", note, obj(json!({"vehicle_no": vehicle_no, "transporter": transporter}))).await?;
                 }
+                // The customers are told it is out, once each stop.
+                crate::notify::out_for_delivery(hc, trip).await?;
                 Ok(Some(json!({"status": "Dispatched"})))
             }
             "complete" => {

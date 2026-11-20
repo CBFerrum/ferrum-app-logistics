@@ -1,5 +1,5 @@
 package: logistics
-version: 0.8.0
+version: 0.9.0
 label: Logistics
 description: "Depots, vehicles and drivers, trips dispatched with their stops in order and in their windows, deliveries and collections proved, and the fleet's fuel, services and costs"
 depends: [core, products, selling, buying]
@@ -83,3 +83,31 @@ connections:
             entity: FuelLog
             by: {external_ref: item.id}
             set: {fuel_card: item.card, date: item.date, litres: item.litres, cost: item.amount, odometer_km: item.odometer}
+
+# What a stop's customer is told, as templates a workspace edits (Admin, Messages). Sent by the platform: consent,
+# opt-outs, quiet hours and limits are its. The ETA is empty until the maps connector gives one.
+messages:
+  - key: logistics.out_for_delivery
+    label: "To a customer: out for delivery"
+    entity: Trip
+    category: operational
+    channels: [email, text]
+    values: [address, window, eta]
+    languages:
+      en:
+        email:
+          subject: "Your delivery is on its way"
+          body: "<p>Your delivery to {{ values.address }} is out with us today{% if values.window %}, expected {{ values.window }}{% endif %}.{% if values.eta %} We expect to be there around {{ values.eta }}.{% endif %}</p><p>Reference {{ doc.number }}.</p>"
+        text: {text: "Your delivery to {{ values.address }} is out today{% if values.window %}, expected {{ values.window }}{% endif %}.{% if values.eta %} ETA {{ values.eta }}.{% endif %} Ref {{ doc.number }}"}
+  - key: logistics.delivered
+    label: "To a customer: delivered"
+    entity: Trip
+    category: operational
+    channels: [email, text]
+    values: [address, window, eta]
+    languages:
+      en:
+        email:
+          subject: "Your delivery was made"
+          body: "<p>Your delivery to {{ values.address }} was made. Thank you.</p><p>Reference {{ doc.number }}.</p>"
+        text: {text: "Your delivery to {{ values.address }} was made. Ref {{ doc.number }}"}

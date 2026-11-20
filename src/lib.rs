@@ -23,6 +23,7 @@ mod books;
 mod fleet;
 mod geo;
 mod keys;
+mod notify;
 mod pod;
 mod site;
 mod trips;
