@@ -46,8 +46,15 @@ pub(crate) async fn post(hc: &mut HookCtx<'_>, trip: &Doc, date: Option<NaiveDat
     let Some(row) = rows(&settings, "cost_accounts").into_iter().find(|r| id(r, "company") == Some(company)) else {
         return Ok(Posted::Skipped("the settings have no accounts for its company"));
     };
-    let applied = id(&row, "applied_account").ok_or_else(|| Error::invalid("no fleet costs applied account for its company"))?;
-    let (credit, remark) = (applied, format!("Trip {}: {} km", s(trip, "number").unwrap_or_default(), s(trip, "distance_km").unwrap_or("0")));
+    // An outside carrier's charge waits for its bill in the owed account; the fleet's own cost is applied against its expenses.
+    let number = s(trip, "number").unwrap_or_default();
+    let (credit, remark) = if s(trip, "carried_by") == Some("Carrier") {
+        let owed = id(&row, "owed_account").ok_or_else(|| Error::invalid("no freight owed account for its company"))?;
+        (owed, format!("Trip {number}: carried for us, carrier's reference {}", s(trip, "carrier_reference").unwrap_or("none")))
+    } else {
+        let applied = id(&row, "applied_account").ok_or_else(|| Error::invalid("no fleet costs applied account for its company"))?;
+        (applied, format!("Trip {number}: {} km", s(trip, "distance_km").unwrap_or("0")))
+    };
     let freight = id(&row, "freight_account").ok_or_else(|| Error::invalid("no freight account for its company"))?;
     let centre = row.get("cost_center").filter(|v| !v.is_null()).cloned().unwrap_or(Value::Null);
     let amount = money(cost);

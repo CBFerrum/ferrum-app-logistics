@@ -227,7 +227,12 @@ impl DocHook for TripHook {
         match status(o, "Planned") {
             "Planned" => Ok(()),
             "Dispatched"
-                if route(o) == route(doc) && s(o, "vehicle") == s(doc, "vehicle") && s(o, "driver") == s(doc, "driver") && s(o, "date") == s(doc, "date") =>
+                if route(o) == route(doc)
+                    && s(o, "vehicle") == s(doc, "vehicle")
+                    && s(o, "driver") == s(doc, "driver")
+                    && s(o, "date") == s(doc, "date")
+                    && s(o, "carried_by") == s(doc, "carried_by")
+                    && s(o, "carrier") == s(doc, "carrier") =>
             {
                 Ok(())
             }
@@ -258,6 +263,9 @@ impl DocHook for TripHook {
                 Ok(Some(json!({"distance_km": saved.get("distance_km"), "stops": rows(&saved, "stops").iter().map(|r| s(r, "address")).collect::<Vec<_>>()})))
             }
             "record_weight" => {
+                if s(doc, "carried_by") == Some("Carrier") {
+                    return Err(Error::invalid("a carrier weighs its own load"));
+                }
                 let kg = params["weight_kg"].as_str().map(str::to_string).or_else(|| params["weight_kg"].as_f64().map(|f| f.to_string()));
                 let kg: Decimal = kg
                     .and_then(|k| k.trim().parse().ok())
@@ -286,14 +294,24 @@ impl DocHook for TripHook {
             "dispatch" => {
                 dispatchable(hc, doc).await?;
                 hc.kernel.set_values_tx(&system, hc.tx, "Trip", trip, obj(json!({"status": "Dispatched", "dispatched_at": now}))).await?;
-                // The notes carry the vehicle they went out on.
-                let registration: Option<String> = sqlx::query_scalar("select registration from e_vehicle where tenant_id = $1 and id = $2")
-                    .bind(hc.ctx.tenant)
-                    .bind(id(doc, "vehicle"))
-                    .fetch_optional(&mut **hc.tx)
-                    .await?;
+                // The notes carry what they went out on: the vehicle, or the carrier and its reference.
+                let (vehicle_no, transporter): (Option<String>, String) = if s(doc, "carried_by") == Some("Carrier") {
+                    let name: Option<String> = sqlx::query_scalar("select supplier_name from e_supplier where tenant_id = $1 and id = $2")
+                        .bind(hc.ctx.tenant)
+                        .bind(id(doc, "carrier"))
+                        .fetch_optional(&mut **hc.tx)
+                        .await?;
+                    (s(doc, "carrier_reference").map(str::to_string), name.unwrap_or_default())
+                } else {
+                    let registration = sqlx::query_scalar("select registration from e_vehicle where tenant_id = $1 and id = $2")
+                        .bind(hc.ctx.tenant)
+                        .bind(id(doc, "vehicle"))
+                        .fetch_optional(&mut **hc.tx)
+                        .await?;
+                    (registration, "Own fleet".to_string())
+                };
                 for note in rows(doc, "stops").iter().filter_map(|r| id(r, "delivery_note")) {
-                    hc.kernel.set_values_tx(&system, hc.tx, "DeliveryNote", note, obj(json!({"vehicle_no": registration, "transporter": "Own fleet"}))).await?;
+                    hc.kernel.set_values_tx(&system, hc.tx, "DeliveryNote", note, obj(json!({"vehicle_no": vehicle_no, "transporter": transporter}))).await?;
                 }
                 Ok(Some(json!({"status": "Dispatched"})))
             }
@@ -311,7 +329,12 @@ impl DocHook for TripHook {
                     .await?
                     .flatten();
                 let km = doc.get("distance_km").filter(|v| !v.is_null()).map(|_| d(doc, "distance_km"));
-                let cost = km.zip(rate).map(|(km, rate)| money((km * rate).round_dp(2)));
+                // A carrier's trip costs what was agreed with it, when something was.
+                let cost = if s(doc, "carried_by") == Some("Carrier") {
+                    Some(d(doc, "agreed_freight")).filter(|f| *f > Decimal::ZERO).map(|f| money(f.round_dp(2)))
+                } else {
+                    km.zip(rate).map(|(km, rate)| money((km * rate).round_dp(2)))
+                };
                 hc.kernel.set_values_tx(&system, hc.tx, "Trip", trip, obj(json!({"status": "Completed", "completed_at": now, "cost": cost}))).await?;
                 // Its cost in the books where the settings say so; when the books refuse, the trip is completed all the same and says why.
                 let done = hc.kernel.get_tx(&system, hc.tx, "Trip", trip, false).await?;
@@ -360,6 +383,19 @@ async fn dispatchable(hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
         return Err(Error::field("stops", "a trip goes somewhere: add its stops"));
     }
     let day = s(doc, "date").ok_or_else(|| Error::field("date", "is required"))?.to_string();
+    // An outside carrier brings its own vehicle and driver: only that it is a carrier we may still use.
+    if s(doc, "carried_by") == Some("Carrier") {
+        let carrier: Option<(String, Option<bool>)> = sqlx::query_as("select supplier_name, disabled from e_supplier where tenant_id = $1 and id = $2")
+            .bind(tenant)
+            .bind(id(doc, "carrier"))
+            .fetch_optional(&mut **hc.tx)
+            .await?;
+        let (name, disabled) = carrier.ok_or_else(|| Error::field("carrier", "is required"))?;
+        if disabled == Some(true) {
+            return Err(Error::field("carrier", format!("{name} is disabled")));
+        }
+        return Ok(());
+    }
     let (vehicle, driver) = (id(doc, "vehicle"), id(doc, "driver"));
     let v: (String, Option<String>, Option<Decimal>) =
         sqlx::query_as("select registration, status, capacity_kg from e_vehicle where tenant_id = $1 and id = $2")

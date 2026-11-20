@@ -53,7 +53,12 @@ async fn drives(hc: &mut HookCtx<'_>, trip: &Doc) -> Result<bool> {
 pub(crate) async fn record(hc: &mut HookCtx<'_>, trip: &Doc, params: &Value) -> Result<Value> {
     let dispatcher = hc.ctx.is_admin || hc.ctx.roles.iter().any(|r| r == "Fleet Dispatcher");
     if !dispatcher && !drives(hc, trip).await? {
-        return Err(Error::Forbidden("only the trip's driver records its deliveries".into()));
+        let words = if s(trip, "carried_by") == Some("Carrier") {
+            "a dispatcher records what the carrier reports"
+        } else {
+            "only the trip's driver records its deliveries"
+        };
+        return Err(Error::Forbidden(words.into()));
     }
     let trip_id = id(trip, "id").ok_or_else(|| Error::internal("a trip without an id"))?;
     let by = if hc.ctx.email.is_empty() { hc.ctx.user.to_string() } else { hc.ctx.email.clone() };

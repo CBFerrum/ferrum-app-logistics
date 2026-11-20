@@ -93,8 +93,12 @@
   fields:
     - {name: date, type: date, required: true, in_list: true, in_filter: true}
     - {name: depot, type: link, to: Depot, required: true, in_filter: true}
-    - {name: vehicle, type: link, to: Vehicle, required: true, in_list: true, in_filter: true}
-    - {name: driver, type: link, to: Driver, required: true, in_list: true, in_filter: true}
+    - {name: carried_by, type: select, options: [Own Fleet, Carrier], default: Own Fleet, required: true, in_list: true, in_filter: true}
+    - {name: carrier, type: link, to: Supplier, in_filter: true, visible_if: "doc.carried_by == 'Carrier'", required_if: "doc.carried_by == 'Carrier'"}
+    - {name: carrier_reference, type: data, max_length: 60, visible_if: "doc.carried_by == 'Carrier'", description: "The carrier's number for the load or its vehicle's registration: written on the delivery notes"}
+    - {name: agreed_freight, type: currency, min: "0", visible_if: "doc.carried_by == 'Carrier'", description: "What the carrier charges for the trip: its cost once completed"}
+    - {name: vehicle, type: link, to: Vehicle, required_if: "doc.carried_by != 'Carrier'", in_list: true, in_filter: true}
+    - {name: driver, type: link, to: Driver, required_if: "doc.carried_by != 'Carrier'", in_list: true, in_filter: true}
     - {name: stops, type: table, of: TripStop}
     - {name: total_weight, type: decimal, read_only: true, label: Load (kg), in_list: true, description: "What its stops weigh, as far as it is known"}
     - {name: weight_unknown, type: check, read_only: true, no_copy: true, label: Weight Unknown, in_list: true, description: "Some goods on it have no weight: it is weighed, and the weighing recorded, before it is dispatched"}
@@ -136,7 +140,7 @@
       contract:
         effect: transactional_action
         returns: {type: object, properties: {status: {type: string, const: Dispatched}}}
-        completion: "The trip is Dispatched with the moment it went out, and each delivery note it carries names the vehicle and Own fleet as its transporter, committed with this receipt"
+        completion: "The trip is Dispatched with the moment it went out, and each delivery note it carries names the vehicle and Own fleet as its transporter (for a carrier's trip, the carrier's reference and the carrier's name), committed with this receipt"
     - name: complete
       label: Complete It
       permission: write
@@ -144,7 +148,7 @@
       contract:
         effect: transactional_action
         returns: {type: object, properties: {status: {type: string, const: Completed}, cost: {type: [string, "null"]}, cost_entry: {type: [string, "null"], format: uuid, x-ferrum-link: JournalEntry}, cost_not_posted: {type: [string, "null"]}}}
-        completion: "The trip is Completed with the moment it ended and its cost (its distance at the vehicle's cost per km, empty when either is unknown), committed with this receipt. It is not changed afterwards. Where the settings say so its cost is posted to the books in the same commit; when the books refuse, the trip is completed all the same and says why"
+        completion: "The trip is Completed with the moment it ended and its cost (its distance at the vehicle's cost per km, empty when either is unknown; a carrier's trip, the freight agreed, empty when none was), committed with this receipt. It is not changed afterwards. Where the settings say so its cost is posted to the books in the same commit; when the books refuse, the trip is completed all the same and says why"
     - name: post_cost
       label: Post Its Cost
       permission: write
@@ -154,7 +158,7 @@
       contract:
         effect: transactional_action
         returns: {type: object, properties: {entity: {type: string, const: JournalEntry}, id: {type: string, format: uuid, x-ferrum-link: JournalEntry}, number: {type: [string, "null"]}, cost: {type: string}}}
-        completion: "One submitted journal entry in the trip's company charges its cost to the freight account against the fleet costs applied account, and the trip names it, committed with this receipt. A trip is posted once"
+        completion: "One submitted journal entry in the trip's company charges its cost to the freight account against the fleet costs applied account (a carrier's charge, against the freight owed account), and the trip names it, committed with this receipt. A trip is posted once"
     - name: record_proof
       label: Record a Stop's Proof
       permission: read
@@ -181,7 +185,7 @@
             status: {type: string, enum: [Delivered, Collected, Failed]}
             late: {type: boolean}
             return_note: {type: [string, "null"], format: uuid, x-ferrum-link: DeliveryNote}
-        completion: "The proof is kept as recorded and the stop is Delivered, Collected or Failed with when it happened and whether that was after its window closed. A collection's return delivery note is submitted, so its goods are back in stock. All committed with this receipt; none of it is undone"
+        completion: "The proof is kept as recorded (on a carrier's trip, by a dispatcher) and the stop is Delivered, Collected or Failed with when it happened and whether that was after its window closed. A collection's return delivery note is submitted, so its goods are back in stock. All committed with this receipt; none of it is undone"
     - name: cancel_trip
       label: Cancel It
       permission: write
@@ -190,6 +194,8 @@
         effect: transactional_action
         returns: {type: object, properties: {status: {type: string, const: Cancelled}}}
         completion: "The trip is Cancelled and its vehicle, driver and notes are free for another trip, committed with this receipt. The delivery notes keep the vehicle written on them at dispatch"
+  rules:
+    - {name: a_carrier_brings_its_own, check: "doc.carried_by != 'Carrier' || (doc.vehicle == null && doc.driver == null)", field: vehicle, message: "a carrier's trip names no vehicle or driver of ours"}
   # The database holds a vehicle, and a driver, to one trip out on a day, whoever writes.
   exclusion:
     - {fields: [vehicle], from: date, to: date, when_not: {status: [Planned, Completed, Cancelled]}, message: The vehicle is out on another trip that day}
@@ -269,6 +275,7 @@
     - {name: company, type: link, to: Company, required: true, in_list: true}
     - {name: freight_account, type: link, to: Account, required: true, in_list: true, link_filters: {company: {from: company}, is_group: false}, label: Freight Account, description: "The expense a trip's cost is charged to"}
     - {name: applied_account, type: link, to: Account, required: true, in_list: true, link_filters: {company: {from: company}, is_group: false}, label: Fleet Costs Applied Account, description: "What a trip's cost is credited to: it offsets the fleet's fuel, service and wage expenses as trips take them up"}
+    - {name: owed_account, type: link, to: Account, link_filters: {company: {from: company}, is_group: false}, label: Freight Owed Account, description: "Where a carrier's charge waits for its bill"}
     - {name: cost_center, type: link, to: CostCenter, link_filters: {company: {from: company}, is_group: false}}
 
 - name: LogisticsSettings
