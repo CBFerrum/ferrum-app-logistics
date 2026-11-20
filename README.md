@@ -7,7 +7,7 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-0.5.1-1d4ed8?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.6.0-1d4ed8?style=flat-square)](CHANGELOG.md)
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue?style=flat-square)](LICENSE)
 [![Ferrum platform](https://img.shields.io/badge/runs%20on-Ferrum-2f5bea?style=flat-square)](https://github.com/CBFerrum/Ferrum)
 ![Rust](https://img.shields.io/badge/Rust-server-b7410e?style=flat-square&logo=rust)
@@ -20,9 +20,9 @@
 
 For companies that deliver with their own vehicles: a dispatcher who plans the day, drivers with a phone, and
 someone who keeps the fleet on the road. It replaces a whiteboard of trips, paper delivery slips and a fuel
-spreadsheet, and it works on the same delivery notes and stock as Ferrum ERP. It runs trips of your own vehicles. It does
-not book outside carriers (parcels by carrier are ERP's), find road routes or track vehicles live; distances are straight
-lines.
+spreadsheet, and it works on the same delivery notes and stock as Ferrum ERP. It runs trips of your own vehicles, or of
+an outside carrier you name and pay the freight agreed with. It does not tender to carriers (parcels by carrier are
+ERP's), find road routes or track vehicles live; distances are straight lines.
 
 [💡 Why](#-why-ferrum-logistics) · [📸 Screenshots](#-screenshots) · [✨ Features](#-features) · [📊 Compare](#-how-it-compares) · [📍 Roadmap](#-roadmap) · [🚀 Install](#-install) · [🔧 Develop](#-develop)
 
@@ -161,7 +161,10 @@ lines.
 
 ### ✍️ Proof of delivery
 
-- Only the trip's driver, or a dispatcher, records what happened at a stop, **once for each stop**.
+- Only the trip's driver, or a dispatcher, records what happened at a stop, **once for each stop**, with one operation,
+  **Record a Stop's Proof**, on the trip: it makes the proof, marks the stop, and puts a collection's goods back in stock,
+  in one commit, and says so in its contract. No role may create a proof any other way, and a direct create is refused.
+  On a carrier's trip, which has no driver of ours, a dispatcher records what the carrier reports.
 - **Outcomes**: Delivered, Collected, Refused, Damaged, Not Home. A delivery names who took the goods, a collection
   who handed them over, and carries their signature or a photo; any other outcome fails the stop.
 - **When it happened** comes from the driver's phone, so a proof sent later keeps its time: not later than now
@@ -185,9 +188,30 @@ lines.
 - **Fuel logs** record litres, cost, the odometer and the driver. A reading is never below one logged that day or
   before, nor above a later one, and it moves the vehicle's odometer on, never back.
 - **Services** fall due by the day or every so many kilometres since the last one; **It Was Serviced** records the
-  reading and the next service's day. The daily upkeep marks services falling due by the day.
+  reading, the next service's day and, if you give them, the work, its cost and the supplier, as a row of the vehicle's
+  **service history** and moves the vehicle's readings in the same commit. A repair or an inspection is a row of its
+  own, with the days it was off the road and the supplier's bill. The daily upkeep marks services falling due by the day.
+- **Fuel cards**: a vehicle holds a card, and a statement line that names the card finds its vehicle. The statement's own
+  reference keeps a line once, whether it is imported or pulled by the (off) connection `logistics_fuel_cards`, which a
+  workspace points at its card provider; a loaded line is kept as it came and obeys the odometer like a typed one.
 - **Fleet Costs** report: each vehicle's completed trips over a range of days, their distance and cost, and its fuel,
-  litres, kilometres by the odometer and litres per 100 km.
+  service cost, litres, kilometres by the odometer and litres per 100 km.
+- **The books**: in Logistics Settings an administrator names, for each company, the freight account and the fleet
+  costs applied account (and a freight owed account for carriers), and switches posting on. A completed trip's cost is
+  then posted as one submitted journal entry through ERP's declared operation, once per trip; if the books refuse (a
+  closed period) the trip is completed all the same and says why, and **Post Its Cost** posts it later, on another day.
+  Fuel is not posted: the supplier's bill books it.
+
+### 🚛 Outside carriers, loads and the customer
+
+- **A carrier's trip** names a supplier, its reference and the freight agreed, instead of a vehicle and driver of ours.
+  Dispatch writes the carrier on its delivery notes and refuses a disabled one; its cost is the freight agreed.
+- **Volume and pallets**: vehicles may state a volume and a number of pallets, items their volume and the units on a
+  pallet; a stop's volume and pallets come from its goods like its weight (unknown is not nothing), each line on the
+  pallets it fills, and dispatch refuses a load over a stated capacity. Depots state their hours and the minutes a stop
+  takes; a stop may name a contact, whose details are erased on request.
+- **The customer is told** once that the trip is out and once that the stop was delivered (the stop's contact, else the
+  customer's own address), by message templates a workspace edits, sent through the platform with its consent rules.
 
 ### 🖥️ Its own screens
 
@@ -251,18 +275,20 @@ stay ERP's.
 
 | Entity | What it is | Key fields or states |
 |---|---|---|
-| Depot | Where trips start and end | address, latitude, longitude |
-| Vehicle | One vehicle of the fleet | type, capacity (kg), Available or Off Road, odometer, service every (km), cost per km, service due |
+| Depot | Where trips start and end | address, latitude, longitude, hours, minutes a stop takes |
+| Vehicle | One vehicle of the fleet | type, capacity (kg, m3, pallets), Available or Off Road, odometer, service every (km), cost per km, fuel card, service due |
 | Driver | A person who drives | email (sign-in), licence number and expiry, Active or Inactive |
-| Trip | A vehicle and driver out for a day | Planned, Dispatched, Completed, Cancelled; load, weighed load, distance, cost |
-| Stop (line of a trip) | A delivery or a collection | delivery or return note, window, weight, Pending, Delivered, Collected, Failed, late |
+| Trip | A vehicle and driver, or a carrier, out for a day | Own Fleet or Carrier; Planned, Dispatched, Completed, Cancelled; load (kg, m3, pallets), weighed load, distance, cost, the entry it was posted on |
+| Stop (line of a trip) | A delivery or a collection | delivery or return note, window, weight, volume, pallets, contact, Pending, Delivered, Collected, Failed, late, told |
 | Proof of Delivery | What happened at a stop | Delivered, Collected, Refused, Damaged, Not Home; who, signature, photo, when |
-| Fuel Log | Fuel put in a vehicle | litres, cost, odometer, driver |
+| Fuel Log | Fuel put in a vehicle | litres, cost, odometer, driver, fuel card, statement reference |
+| Vehicle Service | What was done to a vehicle | Service, Repair or Inspection; date, reading, work, cost, supplier, bill, off the road |
+| Logistics Settings | Whether and where trip costs are posted | per company: freight, fleet costs applied, freight owed accounts |
 
 | Role | What it can do |
 |---|---|
-| Fleet Dispatcher | Plans and dispatches trips, keeps vehicles, drivers and depots, sees every proof of delivery |
-| Driver | Reads trips, vehicles and depots; records proofs of delivery and fuel logs |
+| Fleet Dispatcher | Plans and dispatches trips, keeps vehicles, drivers, depots and service history, imports fuel lines, sees every proof of delivery |
+| Driver | Reads trips, vehicles, depots and service history; records proofs of delivery (through the trip) and fuel logs |
 
 **Report**: Fleet Costs. **Scheduled work**: the upkeep marks vehicles whose service falls due by the day.
 
@@ -293,25 +319,24 @@ and Oracle Transportation Management, the tools a company with its own delivery 
 | Road distances, ETAs and geocoding | ❌ | ✅ | ✅ | ❌ | 🟡 | ✅ |
 | Live vehicle tracking | ❌ | ✅ | ✅ | 🟡 | 🟡 | ✅ |
 | Capacity checked before dispatch | ✅ | ✅ | ✅ | ➖ | 🟡 | ✅ |
-| Load by volume and pallets, not only weight | ❌ | 🟡 | 🟡 | ➖ | 🟡 | ✅ |
+| Load by volume and pallets, not only weight | ✅ | 🟡 | 🟡 | ➖ | 🟡 | ✅ |
 | Driver's licence and availability checked on dispatch | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | Driver's app with the day's stops | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 |
 | Proof of delivery with signature or photo | ✅ | ✅ | ✅ | ➖ | 🟡 | 🟡 |
 | Returns put back in stock by the proof | ✅ | ❌ | ❌ | ➖ | 🟡 | 🟡 |
-| Customer told: out for delivery, ETA, delivered | ❌ | ✅ | ✅ | ➖ | 🟡 | 🟡 |
+| Customer told: out for delivery, ETA, delivered | 🟡 ³ | ✅ | ✅ | ➖ | 🟡 | 🟡 |
 | Fuel logs and cost per kilometre | ✅ | ❌ | ❌ | ✅ | 🟡 | ❌ |
-| Fuel cards and telematics feeds | ❌ | ❌ | ❌ | ✅ | 🟡 | 🟡 |
+| Fuel cards and telematics feeds | 🟡 ⁴ | ❌ | ❌ | ✅ | 🟡 | 🟡 |
 | Service reminders by date or distance | ✅ | ❌ | ❌ | ✅ | 🟡 | ❌ |
 | Service history and work orders | 🟡 ¹ | ❌ | ❌ | ✅ | ✅ | ❌ |
-| Freight cost posted to the books | ❌ | ❌ | ❌ | 🟡 | 🟡 | ✅ |
+| Freight cost posted to the books | ✅ | ❌ | ❌ | 🟡 | 🟡 | ✅ |
 | Outside carriers, tendering and multi-leg loads | 🟡 ² | ❌ | ❌ | ❌ | 🟡 | ✅ |
 | Same records as the ERP and its stock | ✅ | ❌ | ❌ | ❌ | ✅ | 🟡 |
 | Self-hosted on your own servers | ✅ | ❌ | ❌ | ❌ | ✅ | 🟡 |
 | Open source | ✅ | ❌ | ❌ | ❌ | 🟡 | ❌ |
 | No fee per driver or vehicle | ✅ | ❌ | ❌ | ❌ | 🟡 | ❌ |
 
-<sub>¹ Services are recorded on the vehicle and show in its history; their bills are ERP purchase invoices. ² Parcel
-carriers are ERP's carrier connections (rates, labels, tracking); no tendering or multi-leg planning. ➖ means the
+<sub>¹ Services, repairs and inspections are rows of the vehicle's history with their cost, supplier and bill (an ERP purchase invoice); workshop jobs with tasks and parts are not built. ² A trip may be given to a carrier you name, at the freight agreed and posted as owed to it; parcel carriers are ERP's carrier connections (rates, labels, tracking); no tendering or multi-leg planning. ³ Out for delivery and delivered, by templates you edit; no ETA yet. ⁴ Fuel-card statements by import or a described connection; no telematics feed. ➖ means the
 product does not aim at it. For the leaders, 🟡 means partly, or through another edition, module or partner app.</sub>
 
 ### 🏆 Where Ferrum Logistics stands out
@@ -325,9 +350,9 @@ product does not aim at it. For the leaders, 🟡 means partly, or through anoth
 ### 🚧 Where the leaders are still ahead
 
 - 🗺️ Route optimisation on real roads, ETAs, geocoding and live tracking.
-- 📣 Customer notifications with an ETA and a tracking link.
-- 🚛 Load planning by volume and pallets, outside carriers, tendering and multi-leg transport.
-- 🔧 Telematics, fuel cards and a full maintenance history.
+- 📣 Customer notifications with an ETA and a tracking link (the messages exist; the ETA waits for road routing).
+- 🚛 Tendering to carriers and multi-leg transport.
+- 🔧 Telematics and work orders for maintenance (the history exists).
 
 > [!NOTE]
 > Leader columns are from public product information as of November 2026 and may change.
@@ -336,7 +361,7 @@ product does not aim at it. For the leaders, 🟡 means partly, or through anoth
 
 ### ✅ Recently shipped
 
-- [x] **0.5.1** Every action says what it promises: a contract on each of the six.
+- [x] **0.6.0** Every action says what it promises; a stop's proof is one operation; a service history; a completed trip's cost posted to the books once; fuel-card lines loaded once; outside carriers; loads by volume and pallets; customers told it is out and delivered.
 - [x] **0.5.0** Upkeep is one workspace's: needs Ferrum 0.4.0.
 - [x] **0.4.4** A vehicle, a driver or a note is not given to two trips dispatched or saved at the same moment.
 - [x] **0.4.3** Rebuilt on Ferrum-Frontend 06bd1a2: proofs in one shape, its start through `mountApp`, no routes to the screens apps no longer have.
@@ -356,14 +381,14 @@ product does not aim at it. For the leaders, 🟡 means partly, or through anoth
 - [ ] Live tracking of dispatched trips.
 
 **Customers and the books**
-- [ ] Customers told when their goods are out for delivery, with an ETA, and sent the proof.
-- [ ] A trip's cost posted to the ledger and spread over the orders or customers it served.
+- [ ] The ETA in the customer's message, and the proof sent to them.
+- [ ] A trip's cost spread over the orders or customers it served.
 
 ### 🔭 Later
 
-- [ ] Load by volume and pallets, with one place for an item's weight and size shared with the warehouse.
-- [ ] Inbound trips, outside carriers, tendering and multi-leg transport.
-- [ ] A service history of its own, fuel cards and telematics feeds.
+- [ ] One place for an item's weight and size shared with the warehouse.
+- [ ] Inbound trips, tendering and multi-leg transport.
+- [ ] Telematics feeds, and workshop jobs for the service history.
 - [ ] Fuel logs and the records pages offline too, and photos made smaller before they are sent.
 
 ## 🚀 Install
@@ -378,7 +403,7 @@ First steps:
    with and their licence expiry.
 3. Give dispatchers **Fleet Dispatcher** and drivers **Driver**; drivers open **Your stops** on their phone once
    while online, so it is kept for offline use.
-4. Fill **Weight (kg)** on the items you deliver, so loads are known without weighing.
+4. Fill **Weight (kg)**, and if you use them **Volume (m3)** and **Units to a Pallet**, on the items you deliver, so loads are known without weighing. To post trip costs, set the accounts in **Logistics Settings**.
 5. Plan a trip from submitted delivery notes, order its stops and dispatch it.
 
 ## 🔧 Develop
@@ -439,15 +464,18 @@ npm run build      # into ui/dist
 
 ```text
 app.yaml          the manifest: requirements, launcher entry, Create menu, assistant
-packages/         the logistics package: depots, vehicles, drivers, trips and stops, proofs, fuel logs
+packages/         the logistics package: depots, vehicles, drivers, trips and stops, proofs, fuel logs, service history, settings, messages
 src/
 ├── trips.rs      planning, ordering, weighing, dispatch, completion
 ├── pod.rs        proof of delivery, lateness, the phone's clock
-├── fleet.rs      fuel, services and Fleet Costs
+├── fleet.rs      fuel, fuel cards, services, the service history and Fleet Costs
+├── books.rs      a completed trip's cost in the books, once, through ERP's operation
+├── notify.rs     the customer told: out for delivery, delivered
+├── keys.rs       the app's vault handle, which proves its calls of ERP's operations
 ├── geo.rs        straight-line distances and nearest-first order
 └── site.rs       the driver's endpoint
 ui/               its own interface (React + Vite); ui/public/sw.js is the offline worker
-tests/            a delivery day, and requests at the same moment, against a real PostgreSQL
+tests/            a delivery day, each feature's suite, and requests at the same moment, against a real PostgreSQL
 docs/             provenance
 ```
 
