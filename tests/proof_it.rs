@@ -52,14 +52,17 @@ impl W {
         stop["status"].as_str().unwrap().to_string()
     }
     async fn in_stock(&self, item: Uuid, warehouse: Uuid) -> String {
+        // Row-level security: a workspace's rows are seen inside its own transaction.
+        let mut tx = self.k.db.tenant_tx(self.tenant).await.unwrap();
         let qty: Option<rust_decimal::Decimal> =
             sqlx::query_scalar("select qty from stock_balance where tenant_id = $1 and item_id = $2 and warehouse_id = $3")
                 .bind(self.tenant)
                 .bind(item)
                 .bind(warehouse)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&mut *tx)
                 .await
                 .unwrap();
+        tx.rollback().await.unwrap();
         qty.unwrap_or_default().normalize().to_string()
     }
     fn record(&self, who: &Ctx, trip: Uuid, params: Value) -> impl std::future::Future<Output = Result<Value, Error>> {
@@ -238,7 +241,7 @@ async fn scenario() {
     assert_eq!(w.proofs(out).await, 2, "the collection's and this one: no third");
 
     // two_proofs_for_one_stop_at_once_keep_one: hold the trip's row, wait until both are seen blocked behind it
-    let mut hold = w.pool.begin().await.unwrap();
+    let mut hold = w.k.db.tenant_tx(tenant).await.unwrap();
     let me: i32 = sqlx::query_scalar("select pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
     sqlx::query("select id from e_trip where tenant_id = $1 and id = $2 for update").bind(tenant).bind(out).fetch_one(&mut *hold).await.unwrap();
     let racers: Vec<_> = ["r1", "r2"]

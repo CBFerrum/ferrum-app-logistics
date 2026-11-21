@@ -21,19 +21,22 @@ async fn scenario() {
     let ana = uid(&w.insert(&w.admin, "Customer", json!({"customer_name": "Ana's Cafe", "customer_type": "Company", "email": "ana@client.test"})).await["id"]);
     let nobody = uid(&w.insert(&w.admin, "Customer", json!({"customer_name": "No Address Ltd", "customer_type": "Company"})).await["id"]);
     let sent = |template: &str, trip: Uuid, to: &str| {
-        let (pool, tenant) = (w.pool.clone(), w.tenant);
+        let (k, tenant) = (w.k.clone(), w.tenant);
         let (template, to) = (template.to_string(), to.to_string());
         async move {
-            sqlx::query_scalar::<_, i64>(
+            let mut tx = k.db.tenant_tx(tenant).await.unwrap();
+            let n = sqlx::query_scalar::<_, i64>(
                 "select count(*) from message_send where tenant_id = $1 and template = $2 and record_id = $3 and lower(recipient) = $4",
             )
             .bind(tenant)
             .bind(template)
             .bind(trip)
             .bind(to)
-            .fetch_one(&pool)
+            .fetch_one(&mut *tx)
             .await
-            .unwrap()
+            .unwrap();
+            tx.rollback().await.unwrap();
+            n
         }
     };
     let trip = |date: &str, customer: Uuid, extra: Value| {
@@ -93,12 +96,14 @@ async fn scenario() {
     // a customer with no address is not told, and the trip goes all the same
     let fourth = trip("2026-11-13", nobody, json!({})).await;
     w.act(&dispatcher, fourth, "dispatch").await.expect("out");
+    let mut tx = w.k.db.tenant_tx(w.tenant).await.unwrap();
     let rows: i64 = sqlx::query_scalar("select count(*) from message_send where tenant_id = $1 and record_id = $2")
         .bind(w.tenant)
         .bind(fourth)
-        .fetch_one(&w.pool)
+        .fetch_one(&mut *tx)
         .await
         .unwrap();
+    tx.rollback().await.unwrap();
     assert_eq!(rows, 0);
     assert!(w.get("Trip", fourth).await["stops"][0]["told_out_at"].is_null());
 }

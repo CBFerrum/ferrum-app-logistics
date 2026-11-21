@@ -35,16 +35,21 @@ async fn scenario() {
         }
     };
     let close_month_of = |day: &'static str| {
-        let (pool, tenant) = (w.pool.clone(), w.tenant);
+        let (k, tenant) = (w.k.clone(), w.tenant);
         async move {
             let day: chrono::NaiveDate = day.parse().unwrap();
-            sqlx::query("update accounting_period set status = 'closed' where tenant_id = $1 and company_id = $2 and $3 between period_start and period_end")
-                .bind(tenant)
-                .bind(company)
-                .bind(day)
-                .execute(&pool)
-                .await
-                .unwrap();
+            let mut tx = k.db.tenant_tx(tenant).await.unwrap();
+            let closed = sqlx::query(
+                "update accounting_period set status = 'closed' where tenant_id = $1 and company_id = $2 and $3 between period_start and period_end",
+            )
+            .bind(tenant)
+            .bind(company)
+            .bind(day)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            assert_eq!(closed.rows_affected(), 1, "the month of {day} has its accounting period");
+            tx.commit().await.unwrap();
         }
     };
 
@@ -64,6 +69,7 @@ async fn scenario() {
     let second = trip_on("2026-11-11", true).await;
     let done = w.act(&dispatcher, second, "complete").await.expect("completed and posted");
     let cost = dec(&done["cost"]);
+    assert!(done["cost_entry"].is_string(), "the cost is posted: {done}");
     let entry = w.get("JournalEntry", uid(&done["cost_entry"])).await;
     assert_eq!(
         (entry["docstatus"].as_i64(), dec(&entry["total_debit"]), dec(&entry["total_credit"])),
@@ -129,7 +135,7 @@ async fn scenario() {
     let sixth = trip_on("2026-09-20", true).await;
     w.act(&dispatcher, sixth, "complete").await.expect("completed, refused by the books");
     assert_eq!(entries().await, 3);
-    let mut hold = w.pool.begin().await.unwrap();
+    let mut hold = w.k.db.tenant_tx(w.tenant).await.unwrap();
     let me: i32 = sqlx::query_scalar("select pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
     sqlx::query("select id from e_trip where tenant_id = $1 and id = $2 for update").bind(w.tenant).bind(sixth).fetch_one(&mut *hold).await.unwrap();
     let racers: Vec<_> = ["r1", "r2"]

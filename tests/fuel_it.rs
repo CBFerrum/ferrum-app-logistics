@@ -50,7 +50,7 @@ async fn scenario() {
     assert_eq!(w.list("FuelLog", json!({"external_ref": "ST-2"})).await.len(), 1);
 
     // two_loads_at_once_keep_one: both wait behind the vehicle's row, then race for the reference
-    let mut hold = w.pool.begin().await.unwrap();
+    let mut hold = w.k.db.tenant_tx(w.tenant).await.unwrap();
     sqlx::query("select id from e_vehicle where tenant_id = $1 and id = $2 for update").bind(w.tenant).bind(van2).fetch_one(&mut *hold).await.unwrap();
     let racers: Vec<_> = (0..2)
         .map(|_| {

@@ -122,6 +122,7 @@ async fn scenario() {
         async move { k.invoke(&who, inv).await }
     };
     let first = complete(trip, "c1").await.expect("completed and posted");
+    assert!(first.result["cost_entry"].is_string(), "the carrier\'s charge is posted: {}", first.result);
     let again = complete(trip, "c1").await.expect("repeated");
     assert!(!first.repeated && again.repeated);
     let rows = entries(company).await;
