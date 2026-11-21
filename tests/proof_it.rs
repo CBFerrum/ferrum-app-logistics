@@ -84,6 +84,7 @@ async fn scenario() {
     ferrum_domain::register(&mut hooks);
     hooks.app("erp", &[], ferrum_app_erp::register);
     hooks.app("logistics", &[], ferrum_app_logistics::register);
+    hooks.own("logistics", &["logistics".to_string()]);
     let k = Kernel::boot(db, catalog, hooks, KernelSettings::default(), None).await.expect("boot");
     ferrum_domain::maintenance(&k).await.expect("partitions");
     let tenant = k
@@ -237,7 +238,8 @@ async fn scenario() {
     let first = send(&dan, "p1").await.expect("recorded");
     let second = send(&dan, "p1").await.expect("repeated");
     assert!(!first.repeated && second.repeated, "the same key answers what was done");
-    assert_eq!(first.result, second.result);
+    // A repeat answers with the record the first one made (the handle in its answer), as the gate gives it.
+    assert_eq!(first.result["id"], second.result["id"]);
     assert_eq!(w.proofs(out).await, 2, "the collection's and this one: no third");
 
     // two_proofs_for_one_stop_at_once_keep_one: hold the trip's row, wait until both are seen blocked behind it

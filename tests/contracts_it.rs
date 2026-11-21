@@ -47,6 +47,7 @@ async fn scenario() {
     ferrum_domain::register(&mut hooks);
     hooks.app("erp", &[], ferrum_app_erp::register);
     hooks.app("logistics", &[], ferrum_app_logistics::register);
+    hooks.own("logistics", &["logistics".to_string()]);
     let k = Kernel::boot(db, catalog, hooks, KernelSettings::default(), None).await.expect("boot");
     ferrum_domain::maintenance(&k).await.expect("partitions");
     let tenant = k

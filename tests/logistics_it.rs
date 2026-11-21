@@ -123,6 +123,7 @@ async fn scenario() {
     ferrum_domain::register(&mut hooks);
     hooks.app("erp", &[], ferrum_app_erp::register);
     hooks.app("logistics", &[], ferrum_app_logistics::register);
+    hooks.own("logistics", &["logistics".to_string()]);
     for r in ferrum_app_logistics::reports() {
         ferrum_domain::reports::add_source(r);
     }
