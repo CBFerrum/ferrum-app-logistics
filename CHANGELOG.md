@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0
+
+Package `logistics` 0.10.0, new connector package `logistics_maps` 0.1.0 (app `logistics-maps`, `connectors/maps/app.yaml`, needs Logistics 0.7 and Maps 0.1). Without Maps nothing changes: the stops keep their straight-line order. Written and checked on frozen copies as the CHANGELOG's last lines say.
+
+- **A stop's place found from its address.** A stop with no latitude and longitude is asked of Maps once for its address (the save never waits for Maps and never fails because of it); the answer is applied when it arrives, only if the stop is still waiting for that very request, so a newer address wins. A place a person typed is never asked for or overwritten.
+- **Order the stops on the road, or plan the day.** `optimise` on a planned trip and `plan_day` on a depot put the trip, or every planned trip of the depot that day, to Maps as a route plan: each trip a vehicle from the depot and back within its opening hours, each stop a job in its window with its weight, volume and pallets against the vehicle's three capacities. The answer is copied onto a Day Plan, which a dispatcher reads, and `apply_plan` applies it all or nothing: every trip must still be planned and as it was planned, the delivery notes are locked in order of their id, stops leave their old trip before they join the new one so each trip's own checks see the day, and a refusal takes all of it back.
+- **Customers follow their delivery.** Where the depot says so and a tracker is on (the driver's phone or the vehicle's unit, the fresher where both are), dispatch opens one Maps share with a link for each stop; the customer is told once that it is out, now with the link and an arrival time (planned arrival half an hour either side), and a proof ends that stop's link (a refused, damaged or not-home stop is skipped, with no word).
+- **Priced by the roads.** Where the router answered for the roads, a completed trip's cost is its road kilometres at the vehicle's rate; an estimate never prices a trip.
+- **Interface.** A trip on the map, with its stops numbered in order and the road drawn; Order the Stops on the Road on a planned trip; Plan the Day, which shows which stops would change trip before it is applied; a driver's phone sharing, switched on only with the words read first.
+- Tests: `maps_it` (Maps booted beside Logistics with a provider stand-in and no router); the other suites leave the connector out of their catalogs.
+
 ## 0.6.0
 
 Package `logistics` 0.9.0. Needs ERP with accounting `^0.4` (a completed trip's cost is posted through its declared operation). Interface: the driver's page records a stop through the trip's operation, `ui/dist` rebuilt. The new labels are not yet in the Arabic and Hindi name catalogs: they show in English until the next interface build.
