@@ -1,0 +1,17 @@
+# Logistics' connector with Maps: stops found on the map, a trip's stops ordered on the road, a day planned across the
+# depot's trips, and each customer given a link and an arrival time. Offered where both are installed; without Maps
+# Logistics keeps its straight-line order.
+id: logistics-maps
+name: Logistics on the Map
+version: 0.1.0
+publisher: cbferrum
+summary: Find a stop's place, order and plan trips on real roads, and let each customer follow their delivery
+categories: [inventory, sales]
+license: AGPL-3.0-only
+homepage: https://github.com/CBFerrum/ferrum-app-logistics
+support: https://github.com/CBFerrum/ferrum-app-logistics/issues
+runtime: native
+platform: ">=0.4.0, <0.5"
+requires: {logistics: ">=0.7", maps: ">=0.1"}
+packages: [logistics_maps]
+uninstall: ask

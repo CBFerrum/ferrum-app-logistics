@@ -23,6 +23,7 @@ mod books;
 mod fleet;
 mod geo;
 mod keys;
+mod maps;
 mod notify;
 mod pod;
 mod site;
@@ -61,7 +62,18 @@ pub fn register(hooks: &mut HookRegistry) {
         .register("VehicleService", Arc::new(fleet::ServiceHook))
         .register("LogisticsSettings", Arc::new(books::SettingsHook))
         .add_site("logistics", site);
+    // The connector with Maps: only where Logistics on the Map is installed.
+    hooks.scoped(&[maps::PACKAGE.to_string()], |h| {
+        h.register("Trip", Arc::new(maps::TripHook))
+            .register("Depot", Arc::new(maps::DepotHook))
+            .register("DayPlan", Arc::new(maps::PlanHook))
+            .add_event_sink(Arc::new(maps::Events));
+    });
 }
+
+/// The manifest of the connector app with Maps (`connectors/maps/app.yaml`): its package is `logistics_maps`, its code this
+/// crate's. It ships with Logistics.
+pub const CONNECTOR_MANIFEST: &str = include_str!("../connectors/maps/app.yaml");
 
 /// This app's reports: Fleet Costs.
 pub fn reports() -> Vec<Arc<dyn ReportSource>> {
@@ -105,5 +117,15 @@ mod tests {
         let files = UI.iter().map(|(p, b)| (p.to_string(), b.to_vec())).collect();
         let ui = ferrum_apps::ui::prepare("logistics", files).expect("ui/dist is an interface release");
         assert!(UI.iter().any(|(p, _)| *p == "index.html") && !UI.iter().any(|(p, _)| p.starts_with('.')), "{}", ui.digest);
+    }
+
+    #[test]
+    fn the_connector_with_maps_is_a_package_of_its_own() {
+        let catalog = ferrum_meta::catalog::load_embedded(EMBEDDED).expect("packages");
+        let connector = catalog.iter().find(|p| p.name() == maps::PACKAGE).expect("the connector's package");
+        assert_eq!(connector.manifest.depends, ["logistics", "maps"]);
+        let uses: Vec<&str> = connector.manifest.uses.iter().map(|u| u.capability.as_str()).collect();
+        assert!(uses.contains(&"maps.route_plan.create") && uses.contains(&"maps.location_share.create"), "{uses:?}");
+        assert!(CONNECTOR_MANIFEST.contains("packages: [logistics_maps]"));
     }
 }

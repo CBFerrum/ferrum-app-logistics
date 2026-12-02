@@ -1,0 +1,31 @@
+- name: DayPlan
+  label: Day Plan
+  label_plural: Day Plans
+  kind: master
+  module: logistics
+  title_field: plan_date
+  description: "A planned trip, or every planned trip of a depot on a day, put to Maps to order the stops on the road. Applying it moves stops between the trips and orders them, all or nothing."
+  fields:
+    - {name: scope, type: select, options: [Trip, Day], default: Day, read_only: true, in_list: true, in_filter: true}
+    - {name: depot, type: link, to: Depot, read_only: true, in_list: true, in_filter: true}
+    - {name: plan_date, type: date, read_only: true, in_list: true, in_filter: true}
+    - {name: trip, type: link, to: Trip, read_only: true, description: "A plan of one trip"}
+    - {name: plan, type: link, to: RoutePlan, read_only: true, no_copy: true, description: "Maps' route plan it was asked of"}
+    - {name: status, type: select, options: [Queued, Ready, Failed, Applied], default: Queued, read_only: true, no_copy: true, in_list: true, in_filter: true}
+    - {name: matrix, type: select, options: [Road, Estimate, Mixed], read_only: true, no_copy: true, in_list: true, description: "Whether the times between stops were of the road, or estimated"}
+    - {name: assigned, type: int, read_only: true, no_copy: true, in_list: true}
+    - {name: unassigned, type: int, read_only: true, no_copy: true, in_list: true}
+    - {name: versions, type: json, read_only: true, no_copy: true, hidden: true, description: "Each trip as it stood when it was planned"}
+    - {name: result, type: json, read_only: true, no_copy: true, hidden: true}
+    - {name: error, type: data, max_length: 300, read_only: true, no_copy: true}
+    - {name: applied_at, type: datetime, read_only: true, no_copy: true}
+  actions:
+    - name: apply_plan
+      label: Apply the Plan
+      permission: write
+      condition: "doc.status == 'Ready'"
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {status: {type: string, const: Applied}, trips: {type: integer}, moved: {type: integer}}}
+        completion: "Each planned trip it covers holds the stops the plan gave it, in the order the plan gave them, with their planned arrivals and, where the roads were asked, the trip's road distance; the plan is Applied. All or nothing: a trip that is not planned any more, or was changed since the plan, refuses the whole of it, committed with this receipt"
+  list: {columns: [plan_date, scope, depot, status, assigned, unassigned, matrix], sort: created_at desc}

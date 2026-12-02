@@ -22,10 +22,15 @@ impl Site for LogisticsSite {
         };
         let email = user.email.to_lowercase();
         let mut trips = vec![];
+        let mut tracker = Value::Null;
         if !email.is_empty() {
             let sctx = sys(user);
             let mut tx = k.db.tenant_tx(user.tenant).await?;
             let drivers = k.find_tx(&sctx, &mut tx, "Driver", &[Filter::eq("email", email)], None, 5).await?;
+            // Where the driver's phone reports, when Maps is installed (the connector names it on the driver).
+            if let Some(t) = drivers.iter().find_map(|d| d.get("lmap_tracker").filter(|v| !v.is_null())) {
+                tracker = t.clone();
+            }
             for driver in drivers.iter().filter_map(|d| id(d, "id")) {
                 let found = k
                     .find_tx(
@@ -43,7 +48,7 @@ impl Site for LogisticsSite {
             }
             tx.commit().await?;
         }
-        let mut r = SiteResponse::json(200, &json!({"day": day.to_string(), "trips": trips}));
+        let mut r = SiteResponse::json(200, &json!({"day": day.to_string(), "trips": trips, "tracker": tracker}));
         r.headers.push(("cache-control".into(), "no-store".into()));
         Ok(r)
     }

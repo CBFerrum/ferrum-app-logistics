@@ -1,5 +1,5 @@
 package: logistics
-version: 0.9.0
+version: 0.10.0
 label: Logistics
 description: "Depots, vehicles and drivers, trips dispatched with their stops in order and in their windows, deliveries and collections proved, and the fleet's fuel, services and costs"
 depends: [core, products, selling, buying]
@@ -92,19 +92,19 @@ messages:
     entity: Trip
     category: operational
     channels: [email, text]
-    values: [address, window, eta]
+    values: [address, window, eta, link]
     languages:
       en:
         email:
           subject: "Your delivery is on its way"
-          body: "<p>Your delivery to {{ values.address }} is out with us today{% if values.window %}, expected {{ values.window }}{% endif %}.{% if values.eta %} We expect to be there around {{ values.eta }}.{% endif %}</p><p>Reference {{ doc.number }}.</p>"
-        text: {text: "Your delivery to {{ values.address }} is out today{% if values.window %}, expected {{ values.window }}{% endif %}.{% if values.eta %} ETA {{ values.eta }}.{% endif %} Ref {{ doc.number }}"}
+          body: "<p>Your delivery to {{ values.address }} is out with us today{% if values.window %}, expected {{ values.window }}{% endif %}.{% if values.eta %} We expect to be there around {{ values.eta }}.{% endif %}</p>{% if values.link %}<p>Follow it on the map: {{ values.link }}</p>{% endif %}<p>Reference {{ doc.number }}.</p>"
+        text: {text: "Your delivery to {{ values.address }} is out today{% if values.window %}, expected {{ values.window }}{% endif %}.{% if values.eta %} ETA {{ values.eta }}.{% endif %}{% if values.link %} Follow it: {{ values.link }}{% endif %} Ref {{ doc.number }}"}
   - key: logistics.delivered
     label: "To a customer: delivered"
     entity: Trip
     category: operational
     channels: [email, text]
-    values: [address, window, eta]
+    values: [address, window, eta, link]
     languages:
       en:
         email:

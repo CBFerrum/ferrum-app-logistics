@@ -42,8 +42,12 @@ pub(crate) async fn tell(hc: &mut HookCtx<'_>, trip: &Doc, stop: &Doc, template:
         (None, Some(b)) => format!("by {b}"),
         (None, None) => String::new(),
     };
-    // The ETA is empty until Maps gives one (S6): the templates print it only when it is there.
-    let values = json!({"address": s(stop, "address").unwrap_or_default(), "window": window, "eta": ""});
+    // The arrival and the link to follow it are empty until Maps gives them (the connector): the templates print them only
+    // when they are there.
+    let values = json!({
+        "address": s(stop, "address").unwrap_or_default(), "window": window,
+        "eta": crate::maps::eta_window(hc.ctx, stop), "link": s(stop, "lmap_link").unwrap_or_default(),
+    });
     let m = Message {
         template: template.into(),
         entity: Some("Trip".into()),

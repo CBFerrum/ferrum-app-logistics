@@ -25,7 +25,10 @@ uuid = { version = "1.10", features = ["v4", "v7", "serde"] }
 # release the platform takes.
 ferrum-app-erp = { git = "https://github.com/CBFerrum/ferrum-app-erp", branch = "main" }
 ferrum-apps = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
-tokio = { version = "1.45", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+# The connector with Maps is tested against Maps itself, booted beside Logistics with the platform's test kit.
+ferrum-app-maps = { git = "https://github.com/CBFerrum/ferrum-app-maps", branch = "main" }
+ferrum-testkit = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
+tokio = { version = "1.45", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net", "io-util"] }
 
 [lints.clippy]
 # Deliberate patterns shared with the platform: sqlx row tuples.
