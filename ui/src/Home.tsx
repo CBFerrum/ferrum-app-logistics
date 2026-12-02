@@ -27,8 +27,12 @@ export function progress(trip: Row): { done: number; of: number } {
   return { done: stops.filter((s) => (s.status ?? "Pending") !== "Pending").length, of: stops.length };
 }
 
+/** Whether this workspace has the connector with Maps: its day plans can be read. */
+export const useConnector = () => useQuery({ queryKey: ["logistics", "connector"], queryFn: () => api.get(docPath("DayPlan"), { limit: 1 }).then(() => true, () => false), staleTime: 300_000 });
+
 export function Home() {
   const day = todayIso();
+  const connector = useConnector();
   const q = useQuery({ queryKey: ["logistics", "trips", day], queryFn: async () => whole(await rows("Trip", [["date", "eq", day]], { sort: "number asc" })), refetchInterval: 30_000 });
   const due = useQuery({ queryKey: ["logistics", "service-due"], queryFn: () => rows("Vehicle", [["service_due", "eq", true]], { sort: "registration asc" }) });
   const head = (
@@ -37,6 +41,7 @@ export function Home() {
       actions={
         <>
           <ButtonLink to="/e/Trip/new" variant="primary" icon="plus">{tr("New trip")}</ButtonLink>
+          {connector.data && <ButtonLink to="/day">{tr("Plan the day")}</ButtonLink>}
           <ButtonLink to="/drive">{tr("Your stops")}</ButtonLink>
           <ButtonLink to="/r/logistics_fleet_costs">{tr("Fleet costs")}</ButtonLink>
         </>
@@ -75,6 +80,18 @@ export function Home() {
             );
           })}
         </TileGrid>
+      )}
+      {connector.data && q.data.some((x) => x.status === "Planned" || x.status === "Dispatched") && (
+        <QueueGrid>
+          <Queue title={tr("Trips on the map")} count={q.data.filter((x) => x.status === "Planned" || x.status === "Dispatched").length}>
+            {q.data
+              .filter((x) => x.status === "Planned" || x.status === "Dispatched")
+              .slice(0, 5)
+              .map((x) => (
+                <QueueItem key={x.id} to={`/trip/${x.id}`} title={isolate(String(x.number ?? ""))} meta={isolate(String(x.status))} />
+              ))}
+          </Queue>
+        </QueueGrid>
       )}
       {!!due.data?.length && (
         <QueueGrid>

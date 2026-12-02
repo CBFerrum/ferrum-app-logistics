@@ -22,6 +22,12 @@ roles:
     permissions:
       - {entity: DayPlan, read: true, write: true, create: true, export: true}
       - {entity: LocationTracker, read: true}
+  - name: Driver
+    description: Drives trips and records what happened at each stop.
+    permissions:
+      # Their own phone, which only they switch on (Maps' rule), and nobody else's.
+      - {entity: LocationTracker, read: true, write: true, if_owner: true, read_groups: [position]}
+      - {entity: MapSettings, read: true}
 
 personal_data: []
 
