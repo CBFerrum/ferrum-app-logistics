@@ -255,7 +255,6 @@ async fn scenario() {
 
     // two_proofs_for_one_stop_at_once_keep_one: hold the trip's row, wait until both are seen blocked behind it
     let mut hold = w.k.db.tenant_tx(tenant).await.unwrap();
-    let me: i32 = sqlx::query_scalar("select pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
     sqlx::query("select id from e_trip where tenant_id = $1 and id = $2 for update").bind(tenant).bind(out).fetch_one(&mut *hold).await.unwrap();
     let racers: Vec<_> = ["r1", "r2"]
         .into_iter()
@@ -268,7 +267,10 @@ async fn scenario() {
     let mut waited = 0;
     loop {
         let blocked: i64 =
-            sqlx::query_scalar("select count(*) from pg_stat_activity where $1 = any(pg_blocking_pids(pid))").bind(me).fetch_one(&w.pool).await.unwrap();
+            sqlx::query_scalar("select count(*) from pg_stat_activity where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0")
+                .fetch_one(&w.pool)
+                .await
+                .unwrap();
         if blocked >= 2 {
             break;
         }

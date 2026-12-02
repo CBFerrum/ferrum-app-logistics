@@ -162,14 +162,14 @@ impl W {
         format!("{rows:?}")
     }
 
-    /// Waits until `n` backends are blocked behind the transaction `pid`.
-    pub async fn blocked_behind(&self, pid: i32, n: i64) {
+    /// Waits until `n` backends are waiting on a lock in this database (those queued behind the first waiter are blocked by it, not by the holder).
+    pub async fn blocked_behind(&self, _holder: i32, n: i64) {
         for _ in 0..600 {
-            let blocked: i64 = sqlx::query_scalar("select count(*) from pg_stat_activity where $1 = any(pg_blocking_pids(pid))")
-                .bind(pid)
-                .fetch_one(&self.pool)
-                .await
-                .unwrap();
+            let blocked: i64 =
+                sqlx::query_scalar("select count(*) from pg_stat_activity where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0")
+                    .fetch_one(&self.pool)
+                    .await
+                    .unwrap();
             if blocked >= n {
                 return;
             }
