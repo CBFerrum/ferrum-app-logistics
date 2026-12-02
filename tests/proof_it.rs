@@ -262,7 +262,10 @@ async fn scenario() {
             break;
         }
         waited += 1;
-        assert!(waited < 600, "the two proofs never queued behind the trip's row");
+        if waited >= 600 || racers.iter().any(|r| r.is_finished()) {
+            let early = racers.iter().filter(|r| r.is_finished()).count();
+            panic!("the two proofs never queued behind the trip's row ({early} finished early): {}", w.activity().await);
+        }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     hold.commit().await.unwrap();

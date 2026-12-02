@@ -151,6 +151,17 @@ impl W {
         }
     }
 
+    /// What the other backends of this database are doing, for a failure to say.
+    pub async fn activity(&self) -> String {
+        let rows: Vec<(String, Option<String>, Option<String>, String)> = sqlx::query_as(
+            "select state, wait_event_type, wait_event, left(query, 110) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and state <> 'idle'",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_default();
+        format!("{rows:?}")
+    }
+
     /// Waits until `n` backends are blocked behind the transaction `pid`.
     pub async fn blocked_behind(&self, pid: i32, n: i64) {
         for _ in 0..600 {
@@ -164,6 +175,6 @@ impl W {
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-        panic!("{n} callers never queued behind the held row");
+        panic!("{n} callers never queued behind the held row: {}", self.activity().await);
     }
 }
