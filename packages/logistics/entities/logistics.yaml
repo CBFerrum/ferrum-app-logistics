@@ -172,7 +172,7 @@
       params:
         - {name: posting_date, type: date, label: Posting Date, description: "Left empty, the trip's day"}
       contract:
-        agent: {money: true, destructive: false, decides: false}
+        agent: {money: {amount: doc.cost, currency: doc.company}, destructive: false, decides: false}
         effect: transactional_action
         returns: {type: object, properties: {entity: {type: string, const: JournalEntry}, id: {type: string, format: uuid, x-ferrum-link: JournalEntry}, number: {type: [string, "null"]}, cost: {type: string}}}
         completion: "One submitted journal entry in the trip's company charges its cost to the freight account against the fleet costs applied account (a carrier's charge, against the freight owed account), and the trip names it, committed with this receipt. A trip is posted once"
