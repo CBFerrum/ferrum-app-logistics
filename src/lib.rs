@@ -19,8 +19,11 @@
 //! This app's own design; no code was copied (docs/PROVENANCE.md). Hooks are registered per entity,
 //! so a workspace without the `logistics` package never runs them.
 
+mod books;
 mod fleet;
 mod geo;
+mod keys;
+mod notify;
 mod pod;
 mod site;
 mod trips;
@@ -45,13 +48,19 @@ pub fn packages() -> std::result::Result<Vec<ferrum_meta::Package>, ferrum_meta:
 }
 
 /// Registers this app's document hooks, and drivers' endpoint.
+/// Call it inside the platform's registration of the app, `hooks.app("logistics", …)`: it takes its own vault handle
+/// there, which proves its calls of ERP's operations are its own (`keys.rs`).
 pub fn register(hooks: &mut HookRegistry) {
+    let site: Arc<dyn ferrum_kernel::Site> = Arc::new(site::LogisticsSite);
+    keys::remember(&site, hooks.vault());
     hooks
         .register("Trip", Arc::new(trips::TripHook))
         .register("ProofOfDelivery", Arc::new(pod::ProofHook))
         .register("Vehicle", Arc::new(fleet::VehicleHook))
-        .register("FuelLog", Arc::new(fleet::FuelHook));
-    hooks.add_site("logistics", Arc::new(site::LogisticsSite));
+        .register("FuelLog", Arc::new(fleet::FuelHook))
+        .register("VehicleService", Arc::new(fleet::ServiceHook))
+        .register("LogisticsSettings", Arc::new(books::SettingsHook))
+        .add_site("logistics", site);
 }
 
 /// This app's reports: Fleet Costs.

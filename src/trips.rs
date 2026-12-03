@@ -59,7 +59,7 @@ impl DocHook for TripHook {
     }
 
     fn fills(&self) -> &'static [&'static str] {
-        &["stops", "total_weight", "weight_unknown", "distance_km"]
+        &["stops", "total_weight", "weight_unknown", "total_volume_m3", "total_pallets", "distance_km"]
     }
 
     async fn before_validate(&self, hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
@@ -98,6 +98,49 @@ impl DocHook for TripHook {
                 }
             }
         }
+        // The same for volume and pallets (S6 L1): a stop with none typed takes its goods' from their items, unknown is not
+        // nothing, and each line takes the pallets it fills, rounded up (lines never share a pallet).
+        let whole = |r: &Doc, k: &str| r.get(k).and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok())).unwrap_or(0);
+        for r in stops.iter_mut() {
+            r.insert("volume_unknown".into(), json!(false));
+            r.insert("unmeasured".into(), Value::Null);
+        }
+        for r in stops.iter_mut() {
+            let (needs_volume, needs_pallets) = (d(r, "volume_m3") <= Decimal::ZERO, whole(r, "pallets") <= 0);
+            let Some(note) = id(r, "delivery_note").or_else(|| id(r, "return_note")).filter(|_| needs_volume || needs_pallets) else { continue };
+            let (volume, missing, pallets): (Option<Decimal>, Option<String>, Option<Decimal>) = sqlx::query_as(
+                "select sum(abs(coalesce(i.stock_qty, i.qty)) * coalesce((it.ext->>'logistics_volume_m3')::numeric, 0)), \
+                        string_agg(distinct it.item_name, ', ') filter (where coalesce((it.ext->>'logistics_volume_m3')::numeric, 0) <= 0), \
+                        sum(case when coalesce((it.ext->>'logistics_per_pallet')::numeric, 0) > 0 \
+                                 then ceil(abs(coalesce(i.stock_qty, i.qty)) / (it.ext->>'logistics_per_pallet')::numeric) else 0 end) \
+                 from e_delivery_note__items i join e_item it on it.tenant_id = i.tenant_id and it.id = i.item \
+                 where i.tenant_id = $1 and i.parent_id = $2",
+            )
+            .bind(hc.ctx.tenant)
+            .bind(note)
+            .fetch_one(&mut **hc.tx)
+            .await?;
+            if needs_volume {
+                match missing {
+                    Some(names) => {
+                        r.insert("volume_unknown".into(), json!(true));
+                        r.insert("unmeasured".into(), json!(names.chars().take(500).collect::<String>()));
+                    }
+                    None => {
+                        if let Some(m3) = volume.filter(|m3| *m3 > Decimal::ZERO) {
+                            r.insert("volume_m3".into(), money(m3));
+                        }
+                    }
+                }
+            }
+            if needs_pallets && let Some(n) = pallets.and_then(|p| p.to_i64()).filter(|n| *n > 0) {
+                r.insert("pallets".into(), json!(n));
+            }
+        }
+        let volume: Decimal = stops.iter().map(|r| d(r, "volume_m3")).sum();
+        let pallets: i64 = stops.iter().map(|r| whole(r, "pallets")).sum();
+        doc.insert("total_volume_m3".into(), money(volume));
+        doc.insert("total_pallets".into(), json!(pallets));
         let unknown = stops.iter().any(|r| r.get("weight_unknown") == Some(&json!(true)));
         let load: Decimal = stops.iter().map(|r| d(r, "weight_kg")).sum();
         let depot = match id(doc, "depot") {
@@ -227,7 +270,12 @@ impl DocHook for TripHook {
         match status(o, "Planned") {
             "Planned" => Ok(()),
             "Dispatched"
-                if route(o) == route(doc) && s(o, "vehicle") == s(doc, "vehicle") && s(o, "driver") == s(doc, "driver") && s(o, "date") == s(doc, "date") =>
+                if route(o) == route(doc)
+                    && s(o, "vehicle") == s(doc, "vehicle")
+                    && s(o, "driver") == s(doc, "driver")
+                    && s(o, "date") == s(doc, "date")
+                    && s(o, "carried_by") == s(doc, "carried_by")
+                    && s(o, "carrier") == s(doc, "carrier") =>
             {
                 Ok(())
             }
@@ -258,6 +306,9 @@ impl DocHook for TripHook {
                 Ok(Some(json!({"distance_km": saved.get("distance_km"), "stops": rows(&saved, "stops").iter().map(|r| s(r, "address")).collect::<Vec<_>>()})))
             }
             "record_weight" => {
+                if s(doc, "carried_by") == Some("Carrier") {
+                    return Err(Error::invalid("a carrier weighs its own load"));
+                }
                 let kg = params["weight_kg"].as_str().map(str::to_string).or_else(|| params["weight_kg"].as_f64().map(|f| f.to_string()));
                 let kg: Decimal = kg
                     .and_then(|k| k.trim().parse().ok())
@@ -286,15 +337,27 @@ impl DocHook for TripHook {
             "dispatch" => {
                 dispatchable(hc, doc).await?;
                 hc.kernel.set_values_tx(&system, hc.tx, "Trip", trip, obj(json!({"status": "Dispatched", "dispatched_at": now}))).await?;
-                // The notes carry the vehicle they went out on.
-                let registration: Option<String> = sqlx::query_scalar("select registration from e_vehicle where tenant_id = $1 and id = $2")
-                    .bind(hc.ctx.tenant)
-                    .bind(id(doc, "vehicle"))
-                    .fetch_optional(&mut **hc.tx)
-                    .await?;
+                // The notes carry what they went out on: the vehicle, or the carrier and its reference.
+                let (vehicle_no, transporter): (Option<String>, String) = if s(doc, "carried_by") == Some("Carrier") {
+                    let name: Option<String> = sqlx::query_scalar("select supplier_name from e_supplier where tenant_id = $1 and id = $2")
+                        .bind(hc.ctx.tenant)
+                        .bind(id(doc, "carrier"))
+                        .fetch_optional(&mut **hc.tx)
+                        .await?;
+                    (s(doc, "carrier_reference").map(str::to_string), name.unwrap_or_default())
+                } else {
+                    let registration = sqlx::query_scalar("select registration from e_vehicle where tenant_id = $1 and id = $2")
+                        .bind(hc.ctx.tenant)
+                        .bind(id(doc, "vehicle"))
+                        .fetch_optional(&mut **hc.tx)
+                        .await?;
+                    (registration, "Own fleet".to_string())
+                };
                 for note in rows(doc, "stops").iter().filter_map(|r| id(r, "delivery_note")) {
-                    hc.kernel.set_values_tx(&system, hc.tx, "DeliveryNote", note, obj(json!({"vehicle_no": registration, "transporter": "Own fleet"}))).await?;
+                    hc.kernel.set_values_tx(&system, hc.tx, "DeliveryNote", note, obj(json!({"vehicle_no": vehicle_no, "transporter": transporter}))).await?;
                 }
+                // The customers are told it is out, once each stop.
+                crate::notify::out_for_delivery(hc, trip).await?;
                 Ok(Some(json!({"status": "Dispatched"})))
             }
             "complete" => {
@@ -311,10 +374,35 @@ impl DocHook for TripHook {
                     .await?
                     .flatten();
                 let km = doc.get("distance_km").filter(|v| !v.is_null()).map(|_| d(doc, "distance_km"));
-                let cost = km.zip(rate).map(|(km, rate)| money((km * rate).round_dp(2)));
+                // A carrier's trip costs what was agreed with it, when something was.
+                let cost = if s(doc, "carried_by") == Some("Carrier") {
+                    Some(d(doc, "agreed_freight")).filter(|f| *f > Decimal::ZERO).map(|f| money(f.round_dp(2)))
+                } else {
+                    km.zip(rate).map(|(km, rate)| money((km * rate).round_dp(2)))
+                };
                 hc.kernel.set_values_tx(&system, hc.tx, "Trip", trip, obj(json!({"status": "Completed", "completed_at": now, "cost": cost}))).await?;
-                Ok(Some(json!({"status": "Completed", "cost": cost})))
+                // Its cost in the books where the settings say so; when the books refuse, the trip is completed all the same and says why.
+                let done = hc.kernel.get_tx(&system, hc.tx, "Trip", trip, false).await?;
+                let (entry, why) = match crate::books::post(hc, &done, None).await {
+                    Ok(crate::books::Posted::Entry(entry, _)) => (Some(entry), None),
+                    Ok(crate::books::Posted::Skipped(_)) => (None, None),
+                    // A busy database is not the books' refusal: the whole action runs again.
+                    Err(e @ (Error::Retryable(_) | Error::Db(_))) => return Err(e),
+                    Err(e) => (None, Some(e.to_string().chars().take(300).collect::<String>())),
+                };
+                if entry.is_some() || why.is_some() {
+                    hc.kernel.set_values_tx(&system, hc.tx, "Trip", trip, obj(json!({"cost_entry": entry, "cost_not_posted": why}))).await?;
+                }
+                Ok(Some(json!({"status": "Completed", "cost": cost, "cost_entry": entry, "cost_not_posted": why})))
             }
+            "post_cost" => match crate::books::post(hc, doc, crate::books::day(params.get("posting_date"))).await? {
+                crate::books::Posted::Skipped(why) => Err(Error::invalid(format!("its cost is not posted: {why}"))),
+                crate::books::Posted::Entry(entry, number) => {
+                    hc.kernel.set_values_tx(&system, hc.tx, "Trip", trip, obj(json!({"cost_entry": entry, "cost_not_posted": null}))).await?;
+                    Ok(Some(json!({"entity": "JournalEntry", "id": entry, "number": number, "cost": money(d(doc, "cost"))})))
+                }
+            },
+            "record_proof" => crate::pod::record(hc, doc, params).await.map(Some),
             "cancel_trip" => {
                 if rows(doc, "stops").iter().any(|r| matches!(status(r, "Pending"), "Delivered" | "Collected")) {
                     return Err(Error::invalid("some of this trip is delivered or collected: complete it, failing the rest"));
@@ -340,6 +428,19 @@ async fn dispatchable(hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
         return Err(Error::field("stops", "a trip goes somewhere: add its stops"));
     }
     let day = s(doc, "date").ok_or_else(|| Error::field("date", "is required"))?.to_string();
+    // An outside carrier brings its own vehicle and driver: only that it is a carrier we may still use.
+    if s(doc, "carried_by") == Some("Carrier") {
+        let carrier: Option<(String, Option<bool>)> = sqlx::query_as("select supplier_name, disabled from e_supplier where tenant_id = $1 and id = $2")
+            .bind(tenant)
+            .bind(id(doc, "carrier"))
+            .fetch_optional(&mut **hc.tx)
+            .await?;
+        let (name, disabled) = carrier.ok_or_else(|| Error::field("carrier", "is required"))?;
+        if disabled == Some(true) {
+            return Err(Error::field("carrier", format!("{name} is disabled")));
+        }
+        return Ok(());
+    }
     let (vehicle, driver) = (id(doc, "vehicle"), id(doc, "driver"));
     let v: (String, Option<String>, Option<Decimal>) =
         sqlx::query_as("select registration, status, capacity_kg from e_vehicle where tenant_id = $1 and id = $2")
@@ -375,6 +476,36 @@ async fn dispatchable(hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
     let capacity = v.2.unwrap_or_default();
     if load > capacity {
         return Err(Error::field("vehicle", format!("{} carries {} kg, and the load is {} kg", v.0, capacity.normalize(), load.normalize())));
+    }
+    // What its load space and pallets hold, where the vehicle says: an empty capacity is not checked.
+    let (cap_m3, cap_pallets): (Option<Decimal>, Option<i64>) =
+        sqlx::query_as("select capacity_m3, capacity_pallets from e_vehicle where tenant_id = $1 and id = $2")
+            .bind(tenant)
+            .bind(vehicle)
+            .fetch_one(&mut **hc.tx)
+            .await?;
+    if let Some(cap) = cap_m3.filter(|c| *c > Decimal::ZERO) {
+        let missing: Vec<String> = rows(doc, "stops").iter().filter_map(|r| s(r, "unmeasured").map(str::to_string)).collect();
+        if !missing.is_empty() {
+            return Err(Error::field(
+                "stops",
+                format!(
+                    "the volume of {} is not known, and {} states a volume capacity: give those items their volume, or type the stops'",
+                    missing.join(", "),
+                    v.0
+                ),
+            ));
+        }
+        let volume = d(doc, "total_volume_m3");
+        if volume > cap {
+            return Err(Error::field("vehicle", format!("{} holds {} m3, and the load is {} m3", v.0, cap.normalize(), volume.normalize())));
+        }
+    }
+    if let Some(cap) = cap_pallets.filter(|c| *c > 0) {
+        let pallets = doc.get("total_pallets").and_then(Value::as_i64).unwrap_or(0);
+        if pallets > cap {
+            return Err(Error::field("vehicle", format!("{} takes {cap} pallets, and the load is {pallets} pallets", v.0)));
+        }
     }
     let dr: (String, Option<String>, Option<chrono::NaiveDate>) =
         sqlx::query_as("select full_name, status, licence_expires_on from e_driver where tenant_id = $1 and id = $2")

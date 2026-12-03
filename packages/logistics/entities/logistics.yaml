@@ -10,6 +10,9 @@
     - {name: address, type: text}
     - {name: latitude, type: decimal, description: "Degrees north, for ordering a trip's stops"}
     - {name: longitude, type: decimal, description: "Degrees east"}
+    - {name: opens_at, type: data, default: "08:00", label: Opens At, description: "HH:MM: when a vehicle may leave it"}
+    - {name: closes_at, type: data, default: "18:00", label: Closes At, description: "HH:MM: when its vehicles are back"}
+    - {name: stop_minutes, type: int, min: 0, default: 5, label: Minutes a Stop Takes, description: "What a stop takes when it says nothing of its own"}
   list: {columns: [depot_name], sort: depot_name asc}
 
 - name: Vehicle
@@ -23,6 +26,8 @@
     - {name: vehicle_type, type: select, options: [Van, Truck, Car, Bike], default: Van, in_list: true, in_filter: true}
     - {name: depot, type: link, to: Depot, in_list: true, in_filter: true}
     - {name: capacity_kg, type: decimal, required: true, label: Capacity (kg), in_list: true}
+    - {name: capacity_m3, type: decimal, min: "0", label: Capacity (m3), description: "What its load space holds; empty: volume is not checked"}
+    - {name: capacity_pallets, type: int, min: 0, label: Capacity (pallets), description: "How many pallets it takes; empty: pallets are not counted against it"}
     - {name: status, type: select, options: [Available, Off Road], default: Available, in_list: true, in_filter: true, description: "Off road: in for service or repair, and not dispatched"}
     - {name: next_service_on, type: date}
     - {name: odometer_km, type: int, label: Odometer (km), description: "The latest reading: fuel logs move it on, never back"}
@@ -30,9 +35,21 @@
     - {name: last_service_km, type: int, label: Last Service At (km)}
     - {name: service_due, type: check, read_only: true, no_copy: true, in_list: true, in_filter: true, description: "Its service is due by the day or by the kilometres"}
     - {name: cost_per_km, type: currency, label: Cost per km, description: "What a kilometre costs to run it: a completed trip's cost is its distance at this rate"}
+    - {name: fuel_card, type: data, unique: true, max_length: 40, label: Fuel Card, description: "The card's number as its statement gives it: a fuel line naming it is this vehicle's"}
   actions:
-    - {name: serviced, label: It Was Serviced, permission: write,
-       params: [{name: odometer_km, type: int, label: Odometer (km), required: true}, {name: next_service_on, type: date, label: Next Service On}]}
+    - name: serviced
+      label: It Was Serviced
+      permission: write
+      params:
+        - {name: odometer_km, type: int, label: Odometer (km), required: true}
+        - {name: next_service_on, type: date, label: Next Service On}
+        - {name: work_done, type: text, label: Work Done}
+        - {name: cost, type: decimal, label: Cost}
+        - {name: supplier, type: link, to: Supplier, label: Supplier}
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {service_due: {type: [boolean, "null"]}, service: {type: string, format: uuid, x-ferrum-link: VehicleService}}}
+        completion: "A service is in the vehicle's history with the reading, work, cost and supplier given; the vehicle's odometer and its reading at the last service are that reading and its next service day the day given (none when left empty), and whether a service is due is worked out again, committed with this receipt"
   list: {columns: [registration, vehicle_type, depot, capacity_kg, status, service_due], sort: registration asc}
 
 - name: Driver
@@ -67,9 +84,18 @@
     - {name: weight_kg, type: decimal, default: 0, label: Weight (kg), in_list: true}
     - {name: weight_unknown, type: check, read_only: true, no_copy: true, label: Weight Unknown, description: "Some of its goods have no weight on their item: it is not taken as nothing"}
     - {name: unweighed, type: data, read_only: true, no_copy: true, max_length: 500, label: Goods Without a Weight}
+    - {name: volume_m3, type: decimal, default: 0, min: "0", label: Volume (m3), description: "Left empty, its goods' from their items"}
+    - {name: volume_unknown, type: check, read_only: true, no_copy: true, label: Volume Unknown, description: "Some of its goods have no volume on their item: it is not taken as nothing"}
+    - {name: unmeasured, type: data, read_only: true, no_copy: true, max_length: 500, label: Goods Without a Volume}
+    - {name: pallets, type: int, min: 0, description: "Left empty, its goods' by their items' units to a pallet, each line on pallets of its own"}
+    - {name: service_minutes, type: int, min: 0, label: Minutes It Takes, description: "Left empty, the depot's"}
+    - {name: contact_email, type: email, description: "Who to tell at the stop"}
+    - {name: contact_phone, type: phone}
     - {name: status, type: select, options: [Pending, Delivered, Collected, Failed], default: Pending, read_only: true, in_list: true}
     - {name: delivered_at, type: datetime, read_only: true}
     - {name: late, type: check, read_only: true, description: "Its proof was recorded after its window closed"}
+    - {name: told_out_at, type: datetime, read_only: true, no_copy: true, label: Told It Is Out, description: "When its customer was told the trip is out: once"}
+    - {name: told_delivered_at, type: datetime, read_only: true, no_copy: true, label: Told It Was Delivered, description: "When its customer was told it was delivered: once"}
 
 - name: Trip
   label: Trip
@@ -81,11 +107,17 @@
   fields:
     - {name: date, type: date, required: true, in_list: true, in_filter: true}
     - {name: depot, type: link, to: Depot, required: true, in_filter: true}
-    - {name: vehicle, type: link, to: Vehicle, required: true, in_list: true, in_filter: true}
-    - {name: driver, type: link, to: Driver, required: true, in_list: true, in_filter: true}
+    - {name: carried_by, type: select, options: [Own Fleet, Carrier], default: Own Fleet, required: true, in_list: true, in_filter: true}
+    - {name: carrier, type: link, to: Supplier, in_filter: true, visible_if: "doc.carried_by == 'Carrier'", required_if: "doc.carried_by == 'Carrier'"}
+    - {name: carrier_reference, type: data, max_length: 60, visible_if: "doc.carried_by == 'Carrier'", description: "The carrier's number for the load or its vehicle's registration: written on the delivery notes"}
+    - {name: agreed_freight, type: currency, min: "0", visible_if: "doc.carried_by == 'Carrier'", description: "What the carrier charges for the trip: its cost once completed"}
+    - {name: vehicle, type: link, to: Vehicle, required_if: "doc.carried_by != 'Carrier'", in_list: true, in_filter: true}
+    - {name: driver, type: link, to: Driver, required_if: "doc.carried_by != 'Carrier'", in_list: true, in_filter: true}
     - {name: stops, type: table, of: TripStop}
     - {name: total_weight, type: decimal, read_only: true, label: Load (kg), in_list: true, description: "What its stops weigh, as far as it is known"}
     - {name: weight_unknown, type: check, read_only: true, no_copy: true, label: Weight Unknown, in_list: true, description: "Some goods on it have no weight: it is weighed, and the weighing recorded, before it is dispatched"}
+    - {name: total_volume_m3, type: decimal, read_only: true, label: Volume (m3), description: "What its stops measure, as far as it is known"}
+    - {name: total_pallets, type: int, read_only: true, label: Pallets}
     - {name: measured_weight_kg, type: decimal, read_only: true, no_copy: true, label: Weighed Load (kg), description: "The load as weighed, which dispatch checks against the vehicle while it is of these stops"}
     - {name: measured_by, type: data, read_only: true, no_copy: true, label: Weighed By}
     - {name: measured_at, type: datetime, read_only: true, no_copy: true, label: Weighed At}
@@ -96,13 +128,92 @@
     - {name: dispatched_at, type: datetime, read_only: true, no_copy: true}
     - {name: completed_at, type: datetime, read_only: true, no_copy: true}
     - {name: cost, type: currency, read_only: true, no_copy: true, in_list: true, description: "Its distance at the vehicle's cost per km, once it is completed"}
+    - {name: company, type: link, to: Company, default_expr: "user.default_company", in_filter: true, description: "Whose books its cost goes to"}
+    - {name: cost_entry, type: link, to: JournalEntry, read_only: true, no_copy: true, label: Cost Posted On}
+    - {name: cost_not_posted, type: data, read_only: true, no_copy: true, max_length: 300, in_filter: true, label: Why Its Cost Is Not Posted}
   actions:
-    - {name: plan_route, label: Order the Stops, permission: write, condition: "doc.status == 'Planned'"}
-    - {name: record_weight, label: Record the Weighed Load, permission: write, condition: "doc.status == 'Planned'",
-       params: [{name: weight_kg, type: decimal, label: Weighed Load (kg), required: true}, {name: note, type: data, label: "Where and how it was weighed", required: true}]}
-    - {name: dispatch, label: Dispatch It, permission: write, condition: "doc.status == 'Planned'"}
-    - {name: complete, label: Complete It, permission: write, condition: "doc.status == 'Dispatched'"}
-    - {name: cancel_trip, label: Cancel It, permission: write, condition: "doc.status == 'Planned' || doc.status == 'Dispatched'"}
+    - name: plan_route
+      label: Order the Stops
+      permission: write
+      condition: "doc.status == 'Planned'"
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {distance_km: {type: [string, "null"]}, stops: {type: array, items: {type: [string, "null"]}}}}
+        completion: "The trip's stops are in the order they are visited (by when their windows open, nearest first among those opening together) and its distance is worked out again, committed with this receipt"
+    - name: record_weight
+      label: Record the Weighed Load
+      permission: write
+      condition: "doc.status == 'Planned'"
+      params: [{name: weight_kg, type: decimal, label: Weighed Load (kg), required: true}, {name: note, type: data, label: "Where and how it was weighed", required: true}]
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {measured_weight_kg: {type: string}}}
+        completion: "The weighed load, who weighed it, when and how are kept on the trip for the stops it has now; dispatch checks this weight against the vehicle while the stops stay the same"
+    - name: dispatch
+      label: Dispatch It
+      permission: write
+      condition: "doc.status == 'Planned'"
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {status: {type: string, const: Dispatched}}}
+        completion: "The trip is Dispatched with the moment it went out, and each delivery note it carries names the vehicle and Own fleet as its transporter (for a carrier's trip, the carrier's reference and the carrier's name), committed with this receipt"
+    - name: complete
+      label: Complete It
+      permission: write
+      condition: "doc.status == 'Dispatched'"
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {status: {type: string, const: Completed}, cost: {type: [string, "null"]}, cost_entry: {type: [string, "null"], format: uuid, x-ferrum-link: JournalEntry}, cost_not_posted: {type: [string, "null"]}}}
+        completion: "The trip is Completed with the moment it ended and its cost (its distance at the vehicle's cost per km, empty when either is unknown; a carrier's trip, the freight agreed, empty when none was), committed with this receipt. It is not changed afterwards. Where the settings say so its cost is posted to the books in the same commit; when the books refuse, the trip is completed all the same and says why"
+    - name: post_cost
+      label: Post Its Cost
+      permission: write
+      condition: "doc.status == 'Completed' && doc.cost_entry == null && doc.cost != null"
+      params:
+        - {name: posting_date, type: date, label: Posting Date, description: "Left empty, the trip's day"}
+      contract:
+        agent: {money: {amount: doc.cost, currency: doc.company}, destructive: false, decides: false}
+        effect: transactional_action
+        returns: {type: object, properties: {entity: {type: string, const: JournalEntry}, id: {type: string, format: uuid, x-ferrum-link: JournalEntry}, number: {type: [string, "null"]}, cost: {type: string}}}
+        completion: "One submitted journal entry in the trip's company charges its cost to the freight account against the fleet costs applied account (a carrier's charge, against the freight owed account), and the trip names it, committed with this receipt. A trip is posted once"
+    - name: record_proof
+      label: Record a Stop's Proof
+      permission: read
+      condition: "doc.status == 'Dispatched'"
+      condition_message: "The trip is not out: dispatch it first"
+      params:
+        - {name: stop, type: int, label: Stop, required: true, description: "The stop's place in the trip"}
+        - {name: outcome, type: select, label: What Happened, required: true, options: [Delivered, Collected, Refused, Damaged, Not Home]}
+        - {name: received_by, type: data, label: Received or Handed Over By, description: "Who took the goods, or handed over those collected"}
+        - {name: signature, type: data, label: Signature, description: "The address of an uploaded image, as /api/files gives it"}
+        - {name: photo, type: data, label: Photo, description: "The address of an uploaded image, as /api/files gives it"}
+        - {name: note, type: text, label: Note}
+        - {name: happened_at, type: data, label: When It Happened, description: "A date and time, as the driver's phone had it, for a proof sent later. Left empty, now"}
+        - {name: latitude, type: decimal, label: Latitude}
+        - {name: longitude, type: decimal, label: Longitude}
+      contract:
+        agent: {money: false, destructive: false, decides: false}
+        effect: transactional_action
+        returns:
+          type: object
+          properties:
+            entity: {type: string, const: ProofOfDelivery}
+            id: {type: string, format: uuid, x-ferrum-link: ProofOfDelivery}
+            stop: {type: integer}
+            status: {type: string, enum: [Delivered, Collected, Failed]}
+            late: {type: boolean}
+            return_note: {type: [string, "null"], format: uuid, x-ferrum-link: DeliveryNote}
+        completion: "The proof is kept as recorded (on a carrier's trip, by a dispatcher) and the stop is Delivered, Collected or Failed with when it happened and whether that was after its window closed. A collection's return delivery note is submitted, so its goods are back in stock. All committed with this receipt; none of it is undone"
+    - name: cancel_trip
+      label: Cancel It
+      permission: write
+      condition: "doc.status == 'Planned' || doc.status == 'Dispatched'"
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {status: {type: string, const: Cancelled}}}
+        completion: "The trip is Cancelled and its vehicle, driver and notes are free for another trip, committed with this receipt. The delivery notes keep the vehicle written on them at dispatch"
+  rules:
+    - {name: a_carrier_brings_its_own, check: "doc.carried_by != 'Carrier' || (doc.vehicle == null && doc.driver == null)", field: vehicle, message: "a carrier's trip names no vehicle or driver of ours"}
   # The database holds a vehicle, and a driver, to one trip out on a day, whoever writes.
   exclusion:
     - {fields: [vehicle], from: date, to: date, when_not: {status: [Planned, Completed, Cancelled]}, message: The vehicle is out on another trip that day}
@@ -146,4 +257,52 @@
     - {name: odometer_km, type: int, label: Odometer (km), in_list: true}
     - {name: driver, type: link, to: Driver, in_filter: true}
     - {name: note, type: data}
+    - {name: fuel_card, type: data, max_length: 40, label: Fuel Card, description: "Given instead of the vehicle by a card statement: the vehicle holding the card is found"}
+    - {name: external_ref, type: data, unique: true, no_copy: true, max_length: 140, label: Statement Reference, description: "The statement's own reference for this fill: loaded twice, kept once"}
+    - {name: source, type: select, options: [Entered, Fuel Card], default: Entered, read_only: true, no_copy: true, in_filter: true}
   list: {columns: [vehicle, date, litres, cost, odometer_km], sort: date desc}
+
+- name: VehicleService
+  label: Vehicle Service
+  label_plural: Service History
+  kind: master
+  module: logistics
+  agent: {money: false, decides: false, sends: false}
+  title_field: vehicle
+  description: What was done to a vehicle and when - a service, a repair or an inspection - with its reading, cost, supplier and bill. A service is recorded with It Was Serviced on the vehicle.
+  fields:
+    - {name: vehicle, type: link, to: Vehicle, required: true, in_list: true, in_filter: true}
+    - {name: date, type: date, required: true, default_expr: today, in_list: true, in_filter: true}
+    - {name: kind, type: select, options: [Service, Repair, Inspection], default: Repair, required: true, in_list: true, in_filter: true}
+    - {name: odometer_km, type: int, min: 0, label: Odometer (km), in_list: true}
+    - {name: work_done, type: text, label: Work Done}
+    - {name: cost, type: currency, min: "0", in_list: true}
+    - {name: supplier, type: link, to: Supplier, in_filter: true, description: "Who did the work"}
+    - {name: purchase_invoice, type: link, to: PurchaseInvoice, label: Bill, description: "The supplier's invoice for it, which books its cost"}
+    - {name: off_road_from, type: date, label: Off the Road From}
+    - {name: off_road_to, type: date, label: Back On the Road}
+    - {name: recorded_by, type: data, read_only: true, no_copy: true}
+  rules:
+    - {name: back_after_off, check: "doc.off_road_from == null || doc.off_road_to == null || doc.off_road_to >= doc.off_road_from", field: off_road_to, message: "is not before the day it came off the road"}
+  numbering: {template: "VSV-{YYYY}-{seq:5}"}
+  list: {columns: [number, vehicle, date, kind, odometer_km, cost], sort: date desc}
+
+- name: LogisticsCostAccounts
+  label: Cost Accounts
+  kind: child
+  fields:
+    - {name: company, type: link, to: Company, required: true, in_list: true}
+    - {name: freight_account, type: link, to: Account, required: true, in_list: true, link_filters: {company: {from: company}, is_group: false}, label: Freight Account, description: "The expense a trip's cost is charged to"}
+    - {name: applied_account, type: link, to: Account, required: true, in_list: true, link_filters: {company: {from: company}, is_group: false}, label: Fleet Costs Applied Account, description: "What a trip's cost is credited to: it offsets the fleet's fuel, service and wage expenses as trips take them up"}
+    - {name: owed_account, type: link, to: Account, link_filters: {company: {from: company}, is_group: false}, label: Freight Owed Account, description: "Where a carrier's charge waits for its bill"}
+    - {name: cost_center, type: link, to: CostCenter, link_filters: {company: {from: company}, is_group: false}}
+
+- name: LogisticsSettings
+  label: Logistics Settings
+  kind: settings
+  module: logistics
+  # It chooses the accounts a completed trip's cost is posted to.
+  agent: {money: false, decides: true, sends: false}
+  fields:
+    - {name: post_trip_costs, type: check, label: Post Trip Costs to the Books, description: "A completed trip's cost is posted as a journal entry in its company's books. Fuel logs are not posted: the supplier's bill books fuel"}
+    - {name: cost_accounts, type: table, of: LogisticsCostAccounts, label: Accounts by Company, description: "One row a company; a trip of a company without a row is not posted"}

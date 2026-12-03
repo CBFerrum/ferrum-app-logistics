@@ -1,13 +1,21 @@
 package: logistics
-version: 0.1.0
+version: 0.9.0
 label: Logistics
 description: "Depots, vehicles and drivers, trips dispatched with their stops in order and in their windows, deliveries and collections proved, and the fleet's fuel, services and costs"
-depends: [core, products, selling]
+depends: [core, products, selling, buying]
 field_prefix: logistics_
+
+# ERP's operation a completed trip's cost is posted with (src/books.rs), at the version it was built for.
+uses:
+  - {capability: accounting.journal_entry.create, version: "^0.4"}
 
 overlays:
   - entity: Item
     ops:
+      - {op: add_field, field: {name: logistics_volume_m3, type: decimal, label: Volume (m3),
+          description: "One unit's volume: a stop with no volume typed takes its goods' from it"}}
+      - {op: add_field, field: {name: logistics_per_pallet, type: int, label: Units to a Pallet,
+          description: "How many units go on one pallet: a stop with no pallets typed counts its goods' by it"}}
       - {op: add_field, field: {name: logistics_weight_kg, type: decimal, label: Weight (kg),
           description: "One unit's weight: a stop with no weight typed takes its goods' from it"}}
 
@@ -16,7 +24,7 @@ modules:
     label: Logistics
     icon: truck
     order: 53
-    items: [Trip, ProofOfDelivery, Vehicle, FuelLog, Driver, Depot]
+    items: [Trip, ProofOfDelivery, Vehicle, VehicleService, FuelLog, Driver, Depot, LogisticsSettings]
 
 roles:
   - name: Fleet Dispatcher
@@ -26,18 +34,80 @@ roles:
       - {entity: Vehicle, read: true, write: true, create: true, export: true}
       - {entity: Driver, read: true, write: true, create: true, export: true, read_groups: [identity], write_groups: [identity]}
       - {entity: Trip, read: true, write: true, create: true, export: true}
-      - {entity: ProofOfDelivery, read: true, create: true, export: true}
-      - {entity: FuelLog, read: true, write: true, create: true, export: true}
+      - {entity: ProofOfDelivery, read: true, export: true}
+      - {entity: FuelLog, read: true, write: true, create: true, export: true, import: true}
+      - {entity: VehicleService, read: true, write: true, create: true, export: true}
+      - {entity: Supplier, read: true}
       - {entity: Customer, read: true}
       - {entity: DeliveryNote, read: true}
+      - {entity: LogisticsSettings, read: true}
+      - {entity: Company, read: true}
   - name: Driver
     description: Drives trips and records what happened at each stop.
     permissions:
       - {entity: Trip, read: true}
       - {entity: Vehicle, read: true}
       - {entity: Depot, read: true}
-      - {entity: ProofOfDelivery, read: true, create: true}
+      - {entity: ProofOfDelivery, read: true}
       - {entity: FuelLog, read: true, create: true}
+      - {entity: VehicleService, read: true}
 
 personal_data:
+  - {entity: Trip, match: stops.contact_email, erase: [stops.contact_email, stops.contact_phone]}
   - {entity: Driver, match: email, phone: phone, name: full_name, erase: [full_name, email, phone, licence_number, licence_expires_on]}
+
+# A fuel-card statement, pulled daily: described, not connected. A workspace points `base` at its card provider's
+# statement service, gives the key, edits the operation and the map to what that service answers, and turns it on
+# (Admin, Connections). Each line becomes one fuel log, once. No provider is named.
+connections:
+  - name: logistics_fuel_cards
+    label: Fuel-card statement
+    description:
+      base: "https://fuel-cards.example.invalid"
+      auth: {type: bearer, secret: api_key}
+      operations:
+        list_fills:
+          method: GET
+          path: /transactions
+          query: {since: "{{ inputs.since }}"}
+          inputs: [since]
+          error_at: /error
+      pulls:
+        - name: fills
+          operation: list_fills
+          every_minutes: 1440
+          items_at: /transactions
+          cursor: time
+          cursor_input: since
+          map:
+            entity: FuelLog
+            by: {external_ref: item.id}
+            set: {fuel_card: item.card, date: item.date, litres: item.litres, cost: item.amount, odometer_km: item.odometer}
+
+# What a stop's customer is told, as templates a workspace edits (Admin, Messages). Sent by the platform: consent,
+# opt-outs, quiet hours and limits are its. The ETA is empty until the maps connector gives one.
+messages:
+  - key: logistics.out_for_delivery
+    label: "To a customer: out for delivery"
+    entity: Trip
+    category: operational
+    channels: [email, text]
+    values: [address, window, eta]
+    languages:
+      en:
+        email:
+          subject: "Your delivery is on its way"
+          body: "<p>Your delivery to {{ values.address }} is out with us today{% if values.window %}, expected {{ values.window }}{% endif %}.{% if values.eta %} We expect to be there around {{ values.eta }}.{% endif %}</p><p>Reference {{ doc.number }}.</p>"
+        text: {text: "Your delivery to {{ values.address }} is out today{% if values.window %}, expected {{ values.window }}{% endif %}.{% if values.eta %} ETA {{ values.eta }}.{% endif %} Ref {{ doc.number }}"}
+  - key: logistics.delivered
+    label: "To a customer: delivered"
+    entity: Trip
+    category: operational
+    channels: [email, text]
+    values: [address, window, eta]
+    languages:
+      en:
+        email:
+          subject: "Your delivery was made"
+          body: "<p>Your delivery to {{ values.address }} was made. Thank you.</p><p>Reference {{ doc.number }}.</p>"
+        text: {text: "Your delivery to {{ values.address }} was made. Ref {{ doc.number }}"}

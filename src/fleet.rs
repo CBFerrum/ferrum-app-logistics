@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 pub struct VehicleHook;
 pub struct FuelHook;
+pub struct ServiceHook;
 pub struct FleetReports;
 
 /// Whether a vehicle's service is due: by the day, or by the kilometres since the last one.
@@ -83,11 +84,74 @@ impl DocHook for VehicleHook {
         if next.is_some_and(|n| n <= hc.ctx.today()) {
             return Err(Error::field("next_service_on", "the next service is after today"));
         }
+        let cost = match params.get("cost").filter(|v| !v.is_null()) {
+            None => None,
+            Some(v) => Some(
+                v.as_str()
+                    .map(str::to_string)
+                    .or_else(|| v.as_f64().map(|f| f.to_string()))
+                    .and_then(|c| c.trim().parse::<Decimal>().ok())
+                    .filter(|c| *c >= Decimal::ZERO)
+                    .ok_or_else(|| Error::field("cost", "is zero or more"))?,
+            ),
+        };
+        // The history and the vehicle's readings change together: this transaction is both, and the action holds the vehicle's row.
+        let by = if hc.ctx.email.is_empty() { hc.ctx.user.to_string() } else { hc.ctx.email.clone() };
+        let service = hc
+            .kernel
+            .insert_tx(
+                &elevated(hc.ctx),
+                hc.tx,
+                "VehicleService",
+                obj(json!({"vehicle": vehicle, "date": hc.ctx.today(), "kind": "Service", "odometer_km": km, "work_done": params.get("work_done").filter(|v| !v.is_null()),
+                           "cost": cost.map(money), "supplier": params.get("supplier").filter(|v| !v.is_null()), "recorded_by": by})),
+            )
+            .await?;
         let saved = hc
             .kernel
             .update_tx(&elevated(hc.ctx), hc.tx, "Vehicle", vehicle, obj(json!({"odometer_km": km, "last_service_km": km, "next_service_on": next})), None)
             .await?;
-        Ok(Some(json!({"service_due": saved.get("service_due")})))
+        Ok(Some(json!({"service_due": saved.get("service_due"), "service": service.get("id")})))
+    }
+}
+
+#[async_trait]
+impl DocHook for ServiceHook {
+    fn name(&self) -> &'static str {
+        "logistics.service"
+    }
+
+    fn fills(&self) -> &'static [&'static str] {
+        &["recorded_by"]
+    }
+
+    async fn before_validate(&self, hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
+        if doc.get("recorded_by").is_none_or(Value::is_null) {
+            doc.insert("recorded_by".into(), json!(if hc.ctx.email.is_empty() { hc.ctx.user.to_string() } else { hc.ctx.email.clone() }));
+        }
+        Ok(())
+    }
+
+    async fn validate(&self, hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
+        if day(doc.get("date")).is_some_and(|on| on > hc.ctx.today()) {
+            return Err(Error::field("date", "is not after today"));
+        }
+        Ok(())
+    }
+
+    async fn validate_change(&self, hc: &mut HookCtx<'_>, old: Option<&Doc>, doc: &Doc) -> Result<()> {
+        if hc.ctx.is_system {
+            return Ok(());
+        }
+        match old {
+            None if doc.get("kind").and_then(Value::as_str) == Some("Service") => {
+                Err(Error::field("kind", "a service is recorded with It Was Serviced on the vehicle"))
+            }
+            Some(o) if o.get("vehicle") != doc.get("vehicle") || o.get("kind") != doc.get("kind") => {
+                Err(Error::invalid("a history row keeps its vehicle and its kind"))
+            }
+            _ => Ok(()),
+        }
     }
 }
 
@@ -95,6 +159,44 @@ impl DocHook for VehicleHook {
 impl DocHook for FuelHook {
     fn name(&self) -> &'static str {
         "logistics.fuel"
+    }
+
+    fn fills(&self) -> &'static [&'static str] {
+        &["vehicle", "source"]
+    }
+
+    /// A card statement's line names a card, not a vehicle: the vehicle holding the card is the one. A line with the
+    /// statement's own reference is a card line; a log typed by hand is as it was.
+    async fn before_validate(&self, hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
+        let trimmed = |doc: &Doc, k: &str| doc.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+        let (card, reference) = (trimmed(doc, "fuel_card"), trimmed(doc, "external_ref"));
+        doc.insert("fuel_card".into(), json!(card));
+        doc.insert("external_ref".into(), json!(reference));
+        doc.insert("source".into(), json!(if reference.is_some() { "Fuel Card" } else { "Entered" }));
+        let Some(card) = card else { return Ok(()) };
+        match id(doc, "vehicle") {
+            None => {
+                let found: Option<Uuid> = sqlx::query_scalar("select id from e_vehicle where tenant_id = $1 and fuel_card = $2")
+                    .bind(hc.ctx.tenant)
+                    .bind(&card)
+                    .fetch_optional(&mut **hc.tx)
+                    .await?;
+                let vehicle = found.ok_or_else(|| Error::field("fuel_card", "no vehicle holds this card"))?;
+                doc.insert("vehicle".into(), json!(vehicle.to_string()));
+            }
+            Some(vehicle) => {
+                let held: Option<String> = sqlx::query_scalar("select fuel_card from e_vehicle where tenant_id = $1 and id = $2")
+                    .bind(hc.ctx.tenant)
+                    .bind(vehicle)
+                    .fetch_optional(&mut **hc.tx)
+                    .await?
+                    .flatten();
+                if held.as_deref() != Some(card.as_str()) {
+                    return Err(Error::field("fuel_card", "is not this vehicle's card"));
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn validate(&self, _hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
@@ -110,7 +212,22 @@ impl DocHook for FuelHook {
         Ok(())
     }
 
-    async fn validate_change(&self, hc: &mut HookCtx<'_>, _old: Option<&Doc>, doc: &Doc) -> Result<()> {
+    async fn validate_change(&self, hc: &mut HookCtx<'_>, old: Option<&Doc>, doc: &Doc) -> Result<()> {
+        // A line from a card statement is kept as it came: only its note and driver are changed by a person.
+        if let Some(o) = old.filter(|o| o.get("external_ref").is_some_and(|v| !v.is_null()))
+            && !hc.ctx.is_system
+        {
+            let same = |k: &str| match (o.get(k), doc.get(k)) {
+                (Some(a), Some(b)) if a == b => true,
+                (Some(a), Some(b)) => {
+                    matches!((a.as_str().and_then(|v| v.parse::<Decimal>().ok()), b.as_str().and_then(|v| v.parse::<Decimal>().ok())), (Some(x), Some(y)) if x == y)
+                }
+                (a, b) => a.is_none_or(Value::is_null) && b.is_none_or(Value::is_null),
+            };
+            if !["external_ref", "fuel_card", "vehicle", "litres", "cost"].into_iter().all(same) {
+                return Err(Error::invalid("a line from a card statement is kept as it came"));
+            }
+        }
         let (Some(vehicle), Some(km), Some(on)) = (id(doc, "vehicle"), int(doc.get("odometer_km")), day(doc.get("date"))) else { return Ok(()) };
         // The odometer never goes back: not below a reading on that day or before, nor above a later one.
         let (before, after): (Option<i64>, Option<i64>) = sqlx::query_as(
@@ -185,12 +302,14 @@ impl ReportSource for FleetReports {
         }
         let vehicle = p.uuid("vehicle")?;
         let mut tx = read_tx(k, ctx).await?;
-        let found: Vec<(String, i64, Decimal, Decimal, Decimal, Decimal, Option<i64>)> = sqlx::query_as(
-            "select v.registration, t.trips, t.km, t.cost, f.litres, f.cost, f.driven from e_vehicle v \
+        let found: Vec<(String, i64, Decimal, Decimal, Decimal, Decimal, Option<i64>, Decimal)> = sqlx::query_as(
+            "select v.registration, t.trips, t.km, t.cost, f.litres, f.cost, f.driven, sv.cost from e_vehicle v \
              cross join lateral (select count(*) trips, coalesce(sum(distance_km), 0) km, coalesce(sum(cost), 0) cost from e_trip \
                  where tenant_id = v.tenant_id and vehicle = v.id and status = 'Completed' and \"date\" between $2 and $3) t \
              cross join lateral (select coalesce(sum(litres), 0) litres, coalesce(sum(cost), 0) cost, max(odometer_km) - min(odometer_km) driven \
                  from e_fuel_log where tenant_id = v.tenant_id and vehicle = v.id and \"date\" between $2 and $3) f \
+             cross join lateral (select coalesce(sum(cost), 0) cost from e_vehicle_service \
+                 where tenant_id = v.tenant_id and vehicle = v.id and \"date\" between $2 and $3) sv \
              where v.tenant_id = $1 and ($4::uuid is null or v.id = $4) order by v.registration",
         )
         .bind(ctx.tenant)
@@ -202,16 +321,16 @@ impl ReportSource for FleetReports {
         tx.rollback().await?;
         let rows: Vec<Value> = found
             .into_iter()
-            .map(|(registration, trips, km, trip_cost, litres, fuel_cost, driven)| {
+            .map(|(registration, trips, km, trip_cost, litres, fuel_cost, driven, service_cost)| {
                 // Litres per 100 km by the odometer, once two readings span the range.
                 let per_100 = driven.filter(|n| *n > 0).map(|n| money((litres * Decimal::from(100) / Decimal::from(n)).round_dp(2)));
                 json!({"vehicle": registration, "trips": trips, "distance_km": money(km), "trip_cost": money(trip_cost), "litres": money(litres),
-                       "fuel_cost": money(fuel_cost), "driven_km": driven, "litres_per_100km": per_100})
+                       "fuel_cost": money(fuel_cost), "service_cost": money(service_cost), "driven_km": driven, "litres_per_100km": per_100})
             })
             .collect();
         Ok(json!({
             "columns": [col("vehicle", "Vehicle", "data"), col("trips", "Completed Trips", "int"), col("distance_km", "Distance (km, straight line)", "decimal"),
-                col("trip_cost", "Trip Cost", "currency"), col("litres", "Litres", "decimal"), col("fuel_cost", "Fuel Cost", "currency"),
+                col("trip_cost", "Trip Cost", "currency"), col("litres", "Litres", "decimal"), col("fuel_cost", "Fuel Cost", "currency"), col("service_cost", "Service Cost", "currency"),
                 col("driven_km", "Driven (km, odometer)", "int"), col("litres_per_100km", "Litres per 100 km", "decimal")],
             "rows": rows,
         }))

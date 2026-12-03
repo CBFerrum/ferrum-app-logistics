@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.0
+
+Package `logistics` 0.9.0. Needs ERP with accounting `^0.4` (a completed trip's cost is posted through its declared operation). Interface: the driver's page records a stop through the trip's operation, `ui/dist` rebuilt. The new labels are not yet in the Arabic and Hindi name catalogs: they show in English until the next interface build.
+
+- **Every action says what it promises.** Each action (`logistics.vehicle.serviced`, and `plan_route`, `record_weight`, `dispatch`, `complete`, `cancel_trip`, `record_proof` and `post_cost` on a trip) carries a contract: its effect, what it returns and what "done" means.
+- **A stop's proof is one operation.** `record_proof` on a trip makes the proof, marks the stop, and puts a collection's goods back in stock by submitting its return note, in one commit; the answer says which. No role may create a `ProofOfDelivery` and a direct create is refused. The driver's page, a dispatcher and an agent all call it; a proof kept on a phone before this release is sent the new way.
+- **A vehicle's service history.** `VehicleService` keeps what was done to a vehicle (a service, repair or inspection) with its reading, cost, supplier and bill. "It Was Serviced" writes its row and moves the vehicle's readings in one commit; a service is never made by hand. Fleet Costs shows each vehicle's service cost.
+- **A completed trip's cost reaches the books, once.** Logistics Settings name, for each company, the freight account and the fleet costs applied account; with posting switched on, completing a trip (or "Post Its Cost" later) posts one submitted journal entry through ERP's declared operation, once per trip. A refusal by the books (a closed period) leaves the trip completed and says why. Off until an administrator switches it on.
+- **Fuel-card lines loaded once each.** A vehicle holds a fuel card; a statement line names the card and finds its vehicle; the statement's own reference keeps a line once, by import or by the described (off) connection `logistics_fuel_cards`; the odometer still never goes back, and a loaded line is kept as it came.
+- **A trip given to an outside carrier.** A trip may be carried by a supplier instead of a vehicle and driver of ours, with a reference and the freight agreed. Dispatch writes the carrier on its delivery notes and refuses a disabled one; a dispatcher records its stops; its cost is the freight agreed, posted as owed to the carrier.
+- **Loads by volume and pallets, stop times and contacts.** Vehicles may state a volume and pallets; items their volume and units to a pallet; a stop's volume and pallets come from its goods like its weight, and dispatch refuses a load over a stated capacity. Depots state their hours and the minutes a stop takes; a stop may name a contact, whose details are erased on request.
+- **The customer is told.** A stop's customer (its contact, else the customer's own address) is told once that the trip is out and once that the stop was delivered, by message templates a workspace edits, sent through the platform.
+- Tests: `contracts_it`, `proof_it`, `service_it`, `books_it`, `fuel_it`, `carrier_it`, `load_it`, `notify_it`; the existing suites register Logistics as the server does, `hooks.app("logistics", …)`.
+
 ## 0.5.0
 
 No database or interface change. Needs Ferrum 0.4.0 (apps' upkeep runs one workspace at a time, on whichever replica is free).

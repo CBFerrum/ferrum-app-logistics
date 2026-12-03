@@ -48,6 +48,44 @@ async fn drives(hc: &mut HookCtx<'_>, trip: &Doc) -> Result<bool> {
     Ok(!hc.ctx.email.is_empty() && email.is_some_and(|e| e.eq_ignore_ascii_case(&hc.ctx.email)))
 }
 
+/// The trip's action `record_proof`: who may record is the trip's driver or a dispatcher; the proof is then made as
+/// the engine (the hook below keeps every rule it has and marks the stop), and the answer says what became of the stop.
+pub(crate) async fn record(hc: &mut HookCtx<'_>, trip: &Doc, params: &Value) -> Result<Value> {
+    let dispatcher = hc.ctx.is_admin || hc.ctx.roles.iter().any(|r| r == "Fleet Dispatcher");
+    if !dispatcher && !drives(hc, trip).await? {
+        let words = if s(trip, "carried_by") == Some("Carrier") {
+            "a dispatcher records what the carrier reports"
+        } else {
+            "only the trip's driver records its deliveries"
+        };
+        return Err(Error::Forbidden(words.into()));
+    }
+    let trip_id = id(trip, "id").ok_or_else(|| Error::internal("a trip without an id"))?;
+    let by = if hc.ctx.email.is_empty() { hc.ctx.user.to_string() } else { hc.ctx.email.clone() };
+    let mut proof = Doc::new();
+    for k in ["stop", "outcome", "received_by", "signature", "photo", "note", "happened_at", "latitude", "longitude"] {
+        if let Some(v) = params.get(k).filter(|v| !v.is_null()) {
+            proof.insert(k.into(), v.clone());
+        }
+    }
+    proof.insert("trip".into(), json!(trip_id.to_string()));
+    proof.insert("recorded_by".into(), json!(by));
+    let saved = hc.kernel.insert_tx(&elevated(hc.ctx), hc.tx, "ProofOfDelivery", proof).await?;
+    let now = hc.kernel.get_tx(&sys(hc.ctx), hc.tx, "Trip", trip_id, false).await?;
+    let n = saved.get("stop").and_then(Value::as_i64);
+    let stop =
+        rows(&now, "stops").into_iter().find(|r| r.get("sequence").and_then(Value::as_i64) == n).ok_or_else(|| Error::internal("the proved stop is gone"))?;
+    let collected = s(&stop, "status") == Some("Collected");
+    Ok(json!({
+        "entity": "ProofOfDelivery",
+        "id": saved.get("id"),
+        "stop": n,
+        "status": s(&stop, "status"),
+        "late": stop.get("late").and_then(Value::as_bool).unwrap_or(false),
+        "return_note": if collected { stop.get("return_note").cloned().unwrap_or(Value::Null) } else { Value::Null },
+    }))
+}
+
 #[async_trait]
 impl DocHook for ProofHook {
     fn name(&self) -> &'static str {
@@ -84,6 +122,10 @@ impl DocHook for ProofHook {
         if old.is_some() {
             return if hc.ctx.is_system { Ok(()) } else { Err(Error::invalid("a proof of delivery is kept as it was recorded")) };
         }
+        // A proof is made by the trip's action, which the engine runs for the caller: no one creates one directly.
+        if !hc.ctx.is_system {
+            return Err(Error::Forbidden("a proof is recorded on its trip, with Record a Stop's Proof".into()));
+        }
         let trip_id = id(doc, "trip").ok_or_else(|| Error::field("trip", "is required"))?;
         let trip = hc.kernel.get_tx(&sys(hc.ctx), hc.tx, "Trip", trip_id, true).await?;
         if status(&trip, "Planned") != "Dispatched" {
@@ -95,10 +137,6 @@ impl DocHook for ProofHook {
         }
         if s(&trip, "dispatched_at").and_then(|v| parse_datetime(v).ok()).is_some_and(|out| at + GRACE < out) {
             return Err(Error::field("happened_at", "is before the trip went out"));
-        }
-        let dispatcher = hc.ctx.is_admin || hc.ctx.roles.iter().any(|r| r == "Fleet Dispatcher");
-        if !dispatcher && !drives(hc, &trip).await? {
-            return Err(Error::Forbidden("only the trip's driver records its deliveries".into()));
         }
         let n = doc.get("stop").and_then(Value::as_i64).ok_or_else(|| Error::field("stop", "is required"))?;
         let stop = rows(&trip, "stops")
@@ -136,6 +174,13 @@ impl DocHook for ProofHook {
         let (on, time) = (local.date_naive().to_string(), local.format("%H:%M").to_string());
         let day = s(&trip, "date").unwrap_or_default().to_string();
         let mut back = None;
+        // A delivery tells the stop's customer, once: the moment is kept on the stop with its proof.
+        let told = match rows(&trip, "stops").into_iter().find(|r| r.get("sequence").and_then(Value::as_i64) == Some(n)) {
+            Some(stop) if outcome == "Delivered" && s(&stop, "told_delivered_at").is_none() => {
+                crate::notify::tell(hc, &trip, &stop, crate::notify::DELIVERED).await?
+            }
+            _ => None,
+        };
         let stops: Vec<Value> = rows(&trip, "stops")
             .into_iter()
             .map(|mut r| {
@@ -147,6 +192,9 @@ impl DocHook for ProofHook {
                     r.insert("status".into(), json!(outcome));
                     r.insert("delivered_at".into(), json!(at.to_rfc3339_opts(SecondsFormat::Millis, true)));
                     r.insert("late".into(), json!(late));
+                    if let Some(at) = &told {
+                        r.insert("told_delivered_at".into(), json!(at));
+                    }
                 }
                 Value::Object(r)
             })
