@@ -53,7 +53,7 @@ roles:
       - {entity: VehicleService, read: true}
 
 personal_data:
-  - {entity: Trip, match: stops.contact_email, erase: [stops.contact_email, stops.contact_phone]}
+  - {entity: Trip, match: stops.contact_email, erase: [stops.contact_email, stops.contact_phone, stops.latitude, stops.longitude]}
   - {entity: Driver, match: email, phone: phone, name: full_name, erase: [full_name, email, phone, licence_number, licence_expires_on]}
 
 # A fuel-card statement, pulled daily: described, not connected. A workspace points `base` at its card provider's
