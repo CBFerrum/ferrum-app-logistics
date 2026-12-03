@@ -195,7 +195,7 @@ ERP's), find road routes or track vehicles live; distances are straight lines.
   reference keeps a line once, whether it is imported or pulled by the (off) connection `logistics_fuel_cards`, which a
   workspace points at its card provider; a loaded line is kept as it came and obeys the odometer like a typed one.
 - **Fleet Costs** report: each vehicle's completed trips over a range of days, their distance and cost, and its fuel,
-  service cost, litres, kilometres by the odometer and litres per 100 km.
+  service cost, litres, kilometres by the odometer and litres per 100 km. It is a Fleet Dispatcher's report: a driver is refused it.
 - **The books**: in Logistics Settings an administrator names, for each company, the freight account and the fleet
   costs applied account (and a freight owed account for carriers), and switches posting on. A completed trip's cost is
   then posted as one submitted journal entry through ERP's declared operation, once per trip; if the books refuse (a

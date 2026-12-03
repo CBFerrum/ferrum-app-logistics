@@ -294,6 +294,10 @@ impl ReportSource for FleetReports {
         if name != "logistics_fleet_costs" {
             return Err(Error::NotFound(format!("report {name}")));
         }
+        // The report is every vehicle's cost: a dispatcher's, as recording a proof is (src/pod.rs).
+        if !(ctx.is_admin || ctx.is_system || ctx.roles.iter().any(|r| r == "Fleet Dispatcher")) {
+            return Err(Error::Forbidden("Fleet Costs is a Fleet Dispatcher's report".into()));
+        }
         let p = Params { raw: params };
         let to = p.date("to_date")?.unwrap_or_else(|| ctx.today());
         let from = p.date("from_date")?.unwrap_or_else(|| to.with_day(1).unwrap_or(to));
