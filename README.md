@@ -228,7 +228,7 @@ lists, forms, search, filters, exports and history.
 - **Fleet Dispatcher** plans and dispatches trips, keeps the fleet and its drivers, and sees every proof of
   delivery. **Driver** reads trips, vehicles and depots, and records proofs and fuel.
 - **Personal data**: a person's request finds a driver by email, phone or name, and an erasure takes their name,
-  contact and licence details away.
+  contact and licence details away, and the position of where their phone was at each proof goes with them (the proof itself stays as it was recorded).
 - **The assistant** knows how trips, stops, proofs and fuel work in these pages and suggests questions to start
   with ("Which stops failed this week, and why?").
 - **English, Arabic and Hindi**, pages mirrored right to left; a workspace can use its own words.

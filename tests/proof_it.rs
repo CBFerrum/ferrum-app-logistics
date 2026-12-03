@@ -20,6 +20,10 @@ fn uid(v: &Value) -> Uuid {
     v.as_str().unwrap_or_else(|| panic!("not an id: {v}")).parse().unwrap()
 }
 
+fn dec(v: &Value) -> f64 {
+    v.as_str().map(|s| s.parse().unwrap()).or_else(|| v.as_f64()).unwrap_or_else(|| panic!("not a number: {v}"))
+}
+
 const RECORD: &str = "logistics.trip.record_proof";
 
 #[test]
@@ -292,4 +296,40 @@ async fn scenario() {
     }
     assert!(won == 1 && told.len() == 1 && told[0].contains("delivered already"), "one proof kept, the other refused: won {won}, {told:?}");
     assert_eq!(w.proofs(out).await, 3);
+
+    // erasing_a_driver_empties_the_positions_of_their_proofs: where the phone was goes with the driver, the proof stays
+    k.run_action(&dispatcher, "Trip", planned, "dispatch", Value::Null).await.expect("Eve's trip is out");
+    w.record(&dan, out, with(4, "Delivered", json!({"photo": "/files/door.jpg", "received_by": "Ana", "latitude": "13.05", "longitude": "77.7"})))
+        .await
+        .expect("Dan's proof with a position");
+    w.record(&eve, planned, with(1, "Delivered", json!({"photo": "/files/door.jpg", "received_by": "Bo", "latitude": "12.9", "longitude": "77.6"})))
+        .await
+        .expect("Eve's proof with a position");
+    let of = |trip: Uuid, stop: i64| {
+        let (k, admin) = (k.clone(), admin.clone());
+        async move {
+            let q = ListQuery {
+                filters: ferrum_kernel::query::parse_filters(&json!({"trip": trip.to_string(), "stop": stop})).unwrap(),
+                limit: Some(5),
+                ..Default::default()
+            };
+            k.list(&admin, "ProofOfDelivery", &q).await.unwrap().rows[0].clone()
+        }
+    };
+    let (dans, eves) = (of(out, 4).await, of(planned, 1).await);
+    assert_eq!((dec(&dans["latitude"]), dec(&dans["longitude"])), (13.05, 77.7));
+    k.erase_personal_data(&admin, "dan@proofs.test", "asked to be forgotten").await.expect("Dan erased");
+    let after = of(out, 4).await;
+    assert!(after["latitude"].is_null() && after["longitude"].is_null(), "Dan's phone is no longer placed: {after:?}");
+    assert_eq!(
+        (&after["outcome"], &after["happened_at"], &after["received_by"]),
+        (&dans["outcome"], &dans["happened_at"], &dans["received_by"]),
+        "what happened stays as recorded"
+    );
+    let eves_after = of(planned, 1).await;
+    assert_eq!(
+        (dec(&eves_after["latitude"]), dec(&eves_after["longitude"])),
+        (dec(&eves["latitude"]), dec(&eves["longitude"])),
+        "another driver's proof keeps its position"
+    );
 }
