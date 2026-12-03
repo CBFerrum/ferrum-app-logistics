@@ -624,7 +624,7 @@ impl EventSink for Events {
         match ev.topic.as_str() {
             "maps.request.done" => request_done(k, &ctx, &mut tx, &ev.payload).await?,
             "maps.plan.done" => plan_done(k, &ctx, &mut tx, &ev.payload).await?,
-            _ => eta_changed(&mut tx, ev.tenant_id, &ev.payload).await?,
+            _ => eta_changed(k, &ctx, &mut tx, &ev.payload).await?,
         }
         tx.commit().await?;
         Ok(())
@@ -715,8 +715,8 @@ async fn plan_done(k: &Kernel, ctx: &Ctx, tx: &mut Tx, p: &Value) -> Result<()> 
     Ok(())
 }
 
-/// An arrival moved: the stop shows it.
-async fn eta_changed(tx: &mut Tx, tenant: Uuid, p: &Value) -> Result<()> {
+/// An arrival moved: the stop shows it (through the trip's own save, so its record keeps the change).
+async fn eta_changed(k: &Kernel, ctx: &Ctx, tx: &mut Tx, p: &Value) -> Result<()> {
     if p["subject_entity"] != "Trip" {
         return Ok(());
     }
@@ -724,12 +724,15 @@ async fn eta_changed(tx: &mut Tx, tenant: Uuid, p: &Value) -> Result<()> {
     else {
         return Ok(());
     };
-    sqlx::query("update e_trip__stops set lmap_eta = $4 where tenant_id = $1 and parent_id = $2 and id = $3")
-        .bind(tenant)
-        .bind(trip)
-        .bind(stop)
-        .bind(eta.with_timezone(&Utc))
-        .execute(&mut **tx)
-        .await?;
+    let doc = k.get_tx(ctx, tx, "Trip", trip, true).await?;
+    let mut stops = rows(&doc, "stops");
+    let Some(row) = stops.iter_mut().find(|r| id(r, "id") == Some(stop)) else { return Ok(()) };
+    let at = eta.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::Secs, true);
+    if s(row, "lmap_eta") == Some(at.as_str()) {
+        return Ok(());
+    }
+    row.insert("lmap_eta".into(), json!(at));
+    let stops: Vec<Value> = stops.into_iter().map(Value::Object).collect();
+    k.update_tx(ctx, tx, "Trip", trip, obj(json!({"stops": stops})), None).await?;
     Ok(())
 }

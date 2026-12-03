@@ -4,6 +4,7 @@
   kind: master
   module: logistics
   title_field: plan_date
+  agent: {money: false, decides: false, sends: false}
   description: "A planned trip, or every planned trip of a depot on a day, put to Maps to order the stops on the road. Applying it moves stops between the trips and orders them, all or nothing."
   fields:
     - {name: scope, type: select, options: [Trip, Day], default: Day, read_only: true, in_list: true, in_filter: true}
@@ -25,6 +26,8 @@
       permission: write
       condition: "doc.status == 'Ready'"
       contract:
+        # It moves stops between trips and their order, which others were told: it decides.
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         returns: {type: object, properties: {status: {type: string, const: Applied}, trips: {type: integer}, moved: {type: integer}}}
         completion: "Each planned trip it covers holds the stops the plan gave it, in the order the plan gave them, with their planned arrivals and, where the roads were asked, the trip's road distance; the plan is Applied. All or nothing: a trip that is not planned any more, or was changed since the plan, refuses the whole of it, committed with this receipt"

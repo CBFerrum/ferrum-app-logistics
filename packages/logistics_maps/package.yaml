@@ -47,6 +47,7 @@ overlays:
           permission: write
           condition: "doc.status == 'Planned' && doc.carried_by != 'Carrier'"
           contract:
+            agent: {money: false, destructive: false, decides: false}
             effect: transactional_action
             returns: {type: object, properties: {plan: {type: string, format: uuid, x-ferrum-link: DayPlan}}}
             completion: "A day plan of this trip alone is recorded and asked of Maps (the stops' order by road time within their windows, the vehicle's three capacities and the depot's hours); it is ready to apply when Maps has answered, committed with this receipt"
@@ -57,6 +58,7 @@ overlays:
           permission: read
           condition: "doc.status == 'Dispatched'"
           contract:
+            agent: {money: false, destructive: false, decides: false}
             effect: transactional_action
             returns: {type: object, properties: {tracker: {type: string, format: uuid, x-ferrum-link: LocationTracker}}}
             completion: "The trip's driver has a phone tracker in Maps, named on the driver's record, switched off until they read the consent text and switch it on, committed with this receipt"
@@ -83,6 +85,7 @@ overlays:
           params:
             - {name: date, type: date, label: Day, required: true}
           contract:
+            agent: {money: false, destructive: false, decides: false}
             effect: transactional_action
             returns: {type: object, properties: {plan: {type: string, format: uuid, x-ferrum-link: DayPlan}}}
             completion: "A day plan of every planned trip of this depot on the day is recorded and asked of Maps: each trip a vehicle, every stop a job, within windows, the depot's hours and the vehicles' three capacities; it is ready to apply when Maps has answered, committed with this receipt"
