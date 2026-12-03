@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1
+
+Package `logistics` 0.10.1. Written from the final packet, not yet built.
+
+- **Fleet Costs is a dispatcher's report.** It answers every vehicle's cost, so a driver is refused it (`logistics_it`: `fleet_costs_is_refused_to_a_driver`).
+- **A driver's erasure takes the positions of their proofs.** A trigger of the package's own (`sql/001_proof_position.sql`) empties the latitude and longitude of the proofs of a driver whose address the erasure emptied; the proof's outcome, time and signature stay (`proof_it`: `erasing_a_driver_empties_the_positions_of_their_proofs`).
+- **A stop's place goes with its contact.** The stop's latitude and longitude are declared for erasure with its contact email and phone (needs a platform that takes decimals in `personal_data`; `load_it`: `erasing_a_stops_contact_empties_its_coordinates`).
+
 ## 0.7.0
 
 Package `logistics` 0.10.0, new connector package `logistics_maps` 0.1.0 (app `logistics-maps`, `connectors/maps/app.yaml`, needs Logistics 0.7 and Maps 0.1). Without Maps nothing changes: the stops keep their straight-line order. Written and checked on frozen copies as the CHANGELOG's last lines say.
