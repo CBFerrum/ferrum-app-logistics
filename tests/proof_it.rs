@@ -36,6 +36,17 @@ struct W {
 }
 
 impl W {
+    /// What the other backends of this database are doing, for a failure to say.
+    async fn activity(&self) -> String {
+        let rows: Vec<(String, Option<String>, Option<String>, String)> = sqlx::query_as(
+            "select state, wait_event_type, wait_event, left(query, 110) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and state <> 'idle'",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_default();
+        format!("{rows:?}")
+    }
+
     async fn insert(&self, ctx: &Ctx, entity: &str, v: Value) -> Doc {
         self.k.insert(ctx, entity, obj(v)).await.unwrap_or_else(|e| panic!("insert {entity}: {e:?}"))
     }
@@ -244,7 +255,6 @@ async fn scenario() {
 
     // two_proofs_for_one_stop_at_once_keep_one: hold the trip's row, wait until both are seen blocked behind it
     let mut hold = w.k.db.tenant_tx(tenant).await.unwrap();
-    let me: i32 = sqlx::query_scalar("select pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
     sqlx::query("select id from e_trip where tenant_id = $1 and id = $2 for update").bind(tenant).bind(out).fetch_one(&mut *hold).await.unwrap();
     let racers: Vec<_> = ["r1", "r2"]
         .into_iter()
@@ -257,12 +267,18 @@ async fn scenario() {
     let mut waited = 0;
     loop {
         let blocked: i64 =
-            sqlx::query_scalar("select count(*) from pg_stat_activity where $1 = any(pg_blocking_pids(pid))").bind(me).fetch_one(&w.pool).await.unwrap();
+            sqlx::query_scalar("select count(*) from pg_stat_activity where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0")
+                .fetch_one(&w.pool)
+                .await
+                .unwrap();
         if blocked >= 2 {
             break;
         }
         waited += 1;
-        assert!(waited < 600, "the two proofs never queued behind the trip's row");
+        if waited >= 600 || racers.iter().any(|r| r.is_finished()) {
+            let early = racers.iter().filter(|r| r.is_finished()).count();
+            panic!("the two proofs never queued behind the trip's row ({early} finished early): {}", w.activity().await);
+        }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     hold.commit().await.unwrap();

@@ -172,6 +172,7 @@
       params:
         - {name: posting_date, type: date, label: Posting Date, description: "Left empty, the trip's day"}
       contract:
+        agent: {money: {amount: doc.cost, currency: doc.company}, destructive: false, decides: false}
         effect: transactional_action
         returns: {type: object, properties: {entity: {type: string, const: JournalEntry}, id: {type: string, format: uuid, x-ferrum-link: JournalEntry}, number: {type: [string, "null"]}, cost: {type: string}}}
         completion: "One submitted journal entry in the trip's company charges its cost to the freight account against the fleet costs applied account (a carrier's charge, against the freight owed account), and the trip names it, committed with this receipt. A trip is posted once"
@@ -191,6 +192,7 @@
         - {name: latitude, type: decimal, label: Latitude}
         - {name: longitude, type: decimal, label: Longitude}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         returns:
           type: object
@@ -265,6 +267,7 @@
   label_plural: Service History
   kind: master
   module: logistics
+  agent: {money: false, decides: false, sends: false}
   title_field: vehicle
   description: What was done to a vehicle and when - a service, a repair or an inspection - with its reading, cost, supplier and bill. A service is recorded with It Was Serviced on the vehicle.
   fields:
@@ -298,6 +301,8 @@
   label: Logistics Settings
   kind: settings
   module: logistics
+  # It chooses the accounts a completed trip's cost is posted to.
+  agent: {money: false, decides: true, sends: false}
   fields:
     - {name: post_trip_costs, type: check, label: Post Trip Costs to the Books, description: "A completed trip's cost is posted as a journal entry in its company's books. Fuel logs are not posted: the supplier's bill books fuel"}
     - {name: cost_accounts, type: table, of: LogisticsCostAccounts, label: Accounts by Company, description: "One row a company; a trip of a company without a row is not posted"}

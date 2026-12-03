@@ -127,7 +127,9 @@ async fn scenario() {
     assert!(!first.repeated && again.repeated);
     let rows = entries(company).await;
     assert_eq!(rows.len(), 1, "one entry owed to the carrier");
-    let lines = rows[0]["accounts"].as_array().unwrap();
+    // A list's rows come without their lines: the entry is read whole.
+    let entry = w.get("JournalEntry", uid(&rows[0]["id"])).await;
+    let lines = entry["accounts"].as_array().unwrap();
     let line = |account: &str| lines.iter().find(|l| l["account"].as_str() == Some(account)).cloned().unwrap_or_else(|| panic!("no line on {account}"));
     assert_eq!((dec(&line(&freight)["debit"]), dec(&line(&owed)["credit"])), (2500.0, 2500.0), "freight debited, the owed account credited");
     let elsewhere = uid(&w.insert(&dispatcher, "Trip", carrier_trip("2026-11-15", json!({"company": other.to_string()}))).await["id"]);
