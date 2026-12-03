@@ -121,6 +121,11 @@ async fn scenario() {
         "the reason is cleared and the entry named: {trip:?}"
     );
 
+    // a_posted_trip_is_not_posted_again: asked again, nothing is made and the trip says why
+    let twice = w.act(&dispatcher, fourth, "post_cost").await;
+    assert!(twice.is_err(), "a posted trip is not posted again: {twice:?}");
+    assert_eq!(entries().await, 3, "no second entry");
+
     // a_trip_without_a_company_is_not_posted, and a_driver_cannot_post
     let fifth = trip_on("2026-11-13", false).await;
     let done = w.act(&dispatcher, fifth, "complete").await.expect("completed");
