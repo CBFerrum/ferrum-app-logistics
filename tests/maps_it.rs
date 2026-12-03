@@ -208,8 +208,9 @@ fn stops_without_coordinates_are_geocoded() {
         w.settle().await;
         let found = w.get("Trip", trip).await;
         assert_eq!(found["stops"][0]["lmap_located"], "Located");
-        assert_eq!((found["stops"][0]["latitude"].as_str(), found["stops"][0]["longitude"].as_str()), (Some("13.050000"), Some("77.700000")));
-        assert_eq!(found["stops"][1]["latitude"], "12.990000", "what a person typed stays");
+        let at = |k: &str| ferrum_testkit::dec(&found["stops"][0][k]);
+        assert_eq!((at("latitude"), at("longitude")), (rust_decimal::Decimal::new(1305, 2), rust_decimal::Decimal::new(777, 1)));
+        assert_eq!(ferrum_testkit::dec(&found["stops"][1]["latitude"]), rust_decimal::Decimal::new(1299, 2), "what a person typed stays");
         assert_eq!(fake.hits(), 1, "one question, for the one stop with no place");
         // Saved again as it is, nothing is asked again; a new address is.
         w.kit.k.update(&w.desk, "Trip", trip, obj(json!({"stops": found["stops"]})), None).await.expect("saved");
@@ -390,7 +391,7 @@ fn dispatch_opens_one_share_and_emails_each_stop_once() {
         // The email carries the link of that stop, and an arrival time or the window it was asked for.
         let mut tx = w.kit.k.db.tenant_tx(w.ws.tenant).await.unwrap();
         let content: Vec<String> = sqlx::query_scalar(
-            "select content::text from message_send where tenant_id = $1 and record_id = $2 and template = 'logistics.out_for_delivery' order by recipient",
+            "select coalesce(content::text, pending::text, '') from message_send where tenant_id = $1 and record_id = $2 and template = 'logistics.out_for_delivery' order by recipient",
         )
         .bind(w.ws.tenant)
         .bind(trip)
@@ -475,7 +476,7 @@ fn road_km_prices_the_completed_trip() {
             w.act("Trip", t, "complete", Value::Null).await.expect("completed");
         }
         let (road, line) = (w.get("Trip", by_road).await, w.get("Trip", straight).await);
-        assert_eq!(road["cost"], "255.00", "25.5 km at 10.00");
+        assert_eq!(ferrum_testkit::dec(&road["cost"]), rust_decimal::Decimal::from(255), "25.5 km at 10.00");
         let km: f64 = line["distance_km"].as_str().unwrap().parse().unwrap();
         assert_eq!(
             line["cost"].as_str().unwrap().parse::<f64>().unwrap(),

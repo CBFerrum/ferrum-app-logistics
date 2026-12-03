@@ -392,7 +392,9 @@ async fn apply(hc: &mut HookCtx<'_>, plan: &Doc) -> Result<Value> {
             if !placed.insert(stop) {
                 return Err(Error::invalid("the plan gives a stop to two trips"));
             }
-            given.entry(trip).or_default().push((stop, st["arrive"].as_str().map(str::to_string), st["leg_seconds"].as_i64()));
+            // The stop's start: when the vehicle arrives early it waits for the window, and the customer is told when it is served.
+            let start = st["start"].as_str().or_else(|| st["arrive"].as_str()).map(str::to_string);
+            given.entry(trip).or_default().push((stop, start, st["leg_seconds"].as_i64()));
         }
         if let Some(m) = route["distance_m"].as_f64().and_then(Decimal::from_f64_retain) {
             km.insert(trip, (m / Decimal::from(1000)).round_dp(1));
