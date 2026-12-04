@@ -393,6 +393,12 @@ fn dispatch_opens_one_share_and_emails_each_stop_once() {
         for row in doc["stops"].as_array().unwrap() {
             assert!(row["told_out_at"].is_string() && row["lmap_link"].is_string(), "{row}");
         }
+        // A customer's link is a dispatcher's: a driver reads the trip and its stops without it.
+        let dan = w.ws.user("dan@lm-share.test", &["Driver"]).await;
+        let seen = w.kit.k.get(&dan, "Trip", trip, false).await.expect("a driver reads the trip they drive");
+        assert!(seen["stops"][0]["lmap_link"].is_null() && seen["stops"][0]["address"].is_string(), "{:?}", seen["stops"][0]);
+        let desk = w.kit.k.get(&w.desk, "Trip", trip, false).await.expect("a dispatcher reads it");
+        assert!(desk["stops"][0]["lmap_link"].is_string(), "the dispatcher has the link");
         // One share a trip: the engine's key makes asking again the same share.
         let mut tx = w.kit.k.db.tenant_tx(w.ws.tenant).await.unwrap();
         let shares: i64 = sqlx::query_scalar("select count(*) from e_location_share where tenant_id = $1 and subject_id = $2")

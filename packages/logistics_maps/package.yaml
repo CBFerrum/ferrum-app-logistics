@@ -22,6 +22,8 @@ roles:
     permissions:
       - {entity: DayPlan, read: true, write: true, create: true, export: true}
       - {entity: LocationTracker, read: true}
+      # A customer's link is whoever holds it: dispatchers read it, a driver does not.
+      - {entity: TripStop, read_groups: [maps_private]}
   - name: Driver
     description: Drives trips and records what happened at each stop.
     permissions:
@@ -67,11 +69,11 @@ overlays:
       - {op: add_field, column: true, field: {name: lmap_located, type: select, options: [Pending, Located, Not Found, Failed], read_only: true, no_copy: true, label: Place Found,
           description: "Empty: its place was typed. Located: Maps found it from the address"}}
       - {op: add_field, column: true, field: {name: lmap_geocode_request, type: data, max_length: 36, read_only: true, no_copy: true, hidden: true}}
-      - {op: add_field, column: true, field: {name: lmap_address_digest, type: data, max_length: 64, read_only: true, no_copy: true, hidden: true}}
+      - {op: add_field, column: true, field: {name: lmap_address_digest, type: data, max_length: 64, read_only: true, no_copy: true, hidden: true, perm_group: maps_private}}
       - {op: add_field, column: true, field: {name: lmap_planned_arrival, type: datetime, read_only: true, no_copy: true, label: Planned Arrival}}
       - {op: add_field, column: true, field: {name: lmap_leg_seconds, type: int, read_only: true, no_copy: true, label: Seconds From the Stop Before}}
       - {op: add_field, column: true, field: {name: lmap_eta, type: datetime, read_only: true, no_copy: true, label: Arrival Now}}
-      - {op: add_field, column: true, field: {name: lmap_link, type: data, max_length: 300, read_only: true, no_copy: true, label: Customer's Link,
+      - {op: add_field, column: true, field: {name: lmap_link, type: data, max_length: 300, read_only: true, no_copy: true, perm_group: maps_private, label: Customer's Link,
           description: "What its customer follows: whoever has it sees this stop's arrival, and nothing else"}}
   - entity: Depot
     ops:
