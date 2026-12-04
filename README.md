@@ -14,15 +14,16 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-data-336791?style=flat-square&logo=postgresql&logoColor=white)
 ![React](https://img.shields.io/badge/React-interface-0ea5e9?style=flat-square&logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-interface-3178c6?style=flat-square&logo=typescript&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-6%20Rust%20%C2%B7%209%20UI-16a34a?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-30%20Rust%20%C2%B7%2014%20UI-16a34a?style=flat-square)
 
 ### Deliveries and collections by your own vans, from ERP's delivery notes to a signed proof, even offline.
 
 For companies that deliver with their own vehicles: a dispatcher who plans the day, drivers with a phone, and
 someone who keeps the fleet on the road. It replaces a whiteboard of trips, paper delivery slips and a fuel
 spreadsheet, and it works on the same delivery notes and stock as Ferrum ERP. It runs trips of your own vehicles, or of
-an outside carrier you name and pay the freight agreed with. It does not tender to carriers (parcels by carrier are
-ERP's), find road routes or track vehicles live; distances are straight lines.
+an outside carrier you name and pay the freight agreed with. On its own it works with straight-line distances. With the
+Maps app and its connector installed, it also finds stops on the map, orders them on the road, plans a depot's day,
+and lets each customer follow their delivery. It does not tender to carriers (parcels by carrier are ERP's).
 
 [💡 Why](#-why-ferrum-logistics) · [📸 Screenshots](#-screenshots) · [✨ Features](#-features) · [📊 Compare](#-how-it-compares) · [📍 Roadmap](#-roadmap) · [🚀 Install](#-install) · [🔧 Develop](#-develop)
 
@@ -43,6 +44,8 @@ ERP's), find road routes or track vehicles live; distances are straight lines.
   weighing recorded before it goes.
 - ⛽ **The fleet's costs in the same place.** Fuel logs that keep the odometer honest, services due by the day or
   the kilometres, and each vehicle's cost per trip and per 100 km.
+- 🗺️ **On the road, with Maps.** With the connector, a stop's place is found from its address, a trip's stops are ordered by road time within their windows and the vehicle's three capacities, a whole depot's day can be planned, and each customer gets a link with an arrival time. Without Maps nothing changes.
+- 💶 **Costs reach the books.** A completed trip's cost is posted once to ERP's accounts, and an outside carrier's freight is posted as owed.
 - 🏠 **Yours to run.** Open source under the AGPL, in your own Ferrum server and PostgreSQL, with no fee per
   driver or vehicle, and REST and MCP on every record.
 
@@ -50,13 +53,13 @@ ERP's), find road routes or track vehicles live; distances are straight lines.
 
 | | |
 |---|---|
-| 📦 **Version** | `0.4.4` |
-| 🖥️ **Kind** | Own interface at `/logistics/` (today's trips for dispatchers, a driver's stops that open offline); every other record in Ferrum's records frame |
-| 🧱 **What it adds** | 1 package; 6 entities and 1 line table; 2 roles; 1 report; 1 menu; a Weight (kg) field on items |
-| 🔗 **Depends on** | Ferrum platform `>=0.4.0, <0.5` and ERP (customers, items, delivery notes) |
-| 🤝 **Works with** | ERP's delivery notes, return notes and stock |
+| 📦 **Version** | `0.7.1` (package `logistics` 0.10.1; connector `logistics-maps` 0.1.0) |
+| 🖥️ **Kind** | Own interface at `/logistics/` (today's trips for dispatchers, a driver's stops that open offline, a trip on the map, a depot's day plan); every other record in Ferrum's records frame |
+| 🧱 **What it adds** | 2 packages (the connector is a second app); 8 entities and 2 line tables, plus Day Plan in the connector; 2 roles; 1 report; 2 message templates; 1 fuel-card connection (shipped off); 1 menu; Weight, Volume and Units to a Pallet fields on items |
+| 🔗 **Depends on** | Ferrum platform `>=0.4.0, <0.5` and ERP (customers, items, delivery notes, accounts). The connector also needs Maps `>=0.1` |
+| 🤝 **Works with** | ERP's delivery notes, return notes, stock and accounts; Maps (connector) |
 | 🗣️ **Languages** | English, Arabic and Hindi; pages mirror right to left |
-| 🧪 **Tests** | 6 Rust tests against a real PostgreSQL that walk a whole delivery day, 9 interface tests |
+| 🧪 **Tests** | 30 Rust test functions (against a real PostgreSQL) and 14 interface tests, counted from the source |
 | 📄 **Licence** | AGPL-3.0-only |
 
 ## 📸 Screenshots
@@ -136,7 +139,7 @@ ERP's), find road routes or track vehicles live; distances are straight lines.
   trip's load is the sum, collections included.
 - **Order the Stops** visits them by when their windows open (a stop without one first), nearest first from the
   depot among those opening together. The trip's distance is the straight line from the depot through the stops
-  and back, once every stop has its place.
+  and back, once every stop has its place. (With Maps connected, "Order the Stops on the Road" does it by road time.)
 
 ### ⚖️ Unknown weights and the weighed load
 
@@ -156,7 +159,7 @@ ERP's), find road routes or track vehicles live; distances are straight lines.
   stops, though a window may still move.
 - **Same-day reuse**: once a trip is completed, its vehicle and driver may go out again that day.
 - **Complete It** once each stop is delivered, collected or failed; the trip's cost is then its distance at the
-  vehicle's cost per kilometre.
+  vehicle's cost per kilometre. Where Maps' router answered for the roads, it is the road distance; an estimate never prices a trip.
 - **Cancel It** for a trip with nothing delivered or collected.
 
 ### ✍️ Proof of delivery
@@ -182,6 +185,7 @@ ERP's), find road routes or track vehicles live; distances are straight lines.
   all, and sent when the connection is back, oldest first, each safe to send twice. A proof the server refuses
   stays on the page with its reason until the driver discards it.
 - **Log fuel** is one tap away (it needs a connection).
+- **Share my position** (with the Maps connector): the driver reads the words their workspace wrote, then switches sharing on from the phone. Nothing is shared before that, and it stops when the driver switches it off.
 
 ### ⛽ Fuel, services and costs
 
@@ -211,14 +215,29 @@ ERP's), find road routes or track vehicles live; distances are straight lines.
   pallets it fills, and dispatch refuses a load over a stated capacity. Depots state their hours and the minutes a stop
   takes; a stop may name a contact, whose details are erased on request.
 - **The customer is told** once that the trip is out and once that the stop was delivered (the stop's contact, else the
-  customer's own address), by message templates a workspace edits, sent through the platform with its consent rules.
+  customer's own address), by message templates a workspace edits, sent through the platform with its consent rules. With the Maps connector the first message carries the link and an arrival time.
+
+### 🗺️ On the road, with Maps
+
+Available where the **Logistics on the Map** connector is installed beside Maps. Without Maps, Logistics keeps its straight-line order, and Maps being absent, slow or refusing never stops a trip being saved or sent.
+
+- **A stop's place from its address.** A stop with no latitude and longitude is asked of Maps once; the save never waits for the answer and never fails because of it. The answer is applied only if the stop is still waiting for that very request, so a newer address wins. A place a person typed is never asked for or overwritten.
+- **Order the Stops on the Road.** On a planned trip, puts the trip to Maps as a route plan: a vehicle from the depot and back within its opening hours, each stop a job in its window with its weight, volume and pallets against the vehicle's three capacities. A carrier's trip is not offered it.
+- **Plan the Day.** On a depot and a day, puts every planned trip of the depot to Maps at once. The answer is copied onto a **Day Plan**, which shows which stops would change trip, what could not be placed and whether the times were the road's, estimated or mixed.
+- **Apply the Plan** is all or nothing. Every trip must still be planned and as it was when planned; the delivery notes are locked in order; stops leave their old trip before they join the new one so each trip's own checks see the day; a refusal takes all of it back. The stops get their planned arrivals.
+- **A trip on the map.** The stops are numbered in order and the road is drawn.
+- **Customers follow their delivery.** Where the depot says so (Customers Follow Their Delivery, on by default) and a tracker is on (the driver's phone or the vehicle's unit, the fresher where both are), dispatch opens one Maps share with a link for each stop. The customer is told once, now with the link and an arrival time (planned arrival half an hour either side), and a proof ends that stop's link. A refused, damaged or not-home stop is skipped, with no word.
+- **Priced by the roads.** A completed trip's cost is its road kilometres at the vehicle's rate when the router answered.
+- **Who sees the link.** A customer's link and the stop's address digest belong to a field group only dispatchers hold: a driver cannot read them through the trip.
 
 ### 🖥️ Its own screens
 
 | Screen | Who | What they do there |
 |---|---|---|
 | 🏠 Today's trips | Dispatchers | Each trip with its load, distance, stops done and cost; trips whose weight is unknown and not yet weighed; vehicles whose service is due |
-| 📱 Your stops | Drivers | Today's stops in order, proofs with photo or signature, fuel |
+| 📱 Your stops | Drivers | Today's stops in order, proofs with photo or signature, fuel, sharing their position (with Maps) |
+| 🗺️ A trip on the map | Dispatchers | The stops numbered and the road drawn (with Maps) |
+| 🗓️ Plan the Day | Dispatchers | Pick a depot and a day, read what the plan would move, and apply it (with Maps) |
 
 Every other record (trips, proofs, vehicles, fuel logs, drivers, depots) opens in Ferrum's records frame with
 lists, forms, search, filters, exports and history.
@@ -228,7 +247,8 @@ lists, forms, search, filters, exports and history.
 - **Fleet Dispatcher** plans and dispatches trips, keeps the fleet and its drivers, and sees every proof of
   delivery. **Driver** reads trips, vehicles and depots, and records proofs and fuel.
 - **Personal data**: a person's request finds a driver by email, phone or name, and an erasure takes their name,
-  contact and licence details away, and the position of where their phone was at each proof goes with them (the proof itself stays as it was recorded).
+  contact and licence details away, and the position of where their phone was at each proof goes with them (the proof itself stays as it was recorded). A stop's contact and its coordinates are erased together on request.
+- **Fleet Costs is a dispatcher's report**: it answers every vehicle's cost, so a driver is refused it.
 - **The assistant** knows how trips, stops, proofs and fuel work in these pages and suggests questions to start
   with ("Which stops failed this week, and why?").
 - **English, Arabic and Hindi**, pages mirrored right to left; a workspace can use its own words.
@@ -247,7 +267,7 @@ flowchart LR
     W -->|yes| D["Dispatched"]
     WL --> D
     D --> P["Proof at each stop"]
-    P --> C["Completed, cost booked on the trip"]
+    P --> C["Completed, cost posted to ERP's books once"]
     P --> S[("ERP stock: returns back in")]
 ```
 
@@ -263,13 +283,14 @@ flowchart TD
     SW --> API["Ferrum REST and MCP"]
     DSP["Dispatcher: /logistics/"] --> API
     API --> LOG["Logistics engine: trips, proofs, fleet"]
-    LOG --> ERP["ERP: delivery notes, return notes, items"]
+    LOG --> ERP["ERP: delivery notes, return notes, items, accounts"]
+    LOG -.->|"connector"| MAPS["Maps: places, plans, shared positions"]
     LOG --> DB[("PostgreSQL")]
 ```
 
 The driver's page is served with its own worker, so it opens without a network; the server judges every proof when
 it arrives. Logistics reads and updates ERP's delivery notes through the platform's records, so stock and billing
-stay ERP's.
+stay ERP's. With the connector, Logistics asks Maps for places, route plans and shared positions through Maps' declared operations and takes the answers from Maps' events.
 
 ## 🧱 Data model
 
@@ -284,13 +305,14 @@ stay ERP's.
 | Fuel Log | Fuel put in a vehicle | litres, cost, odometer, driver, fuel card, statement reference |
 | Vehicle Service | What was done to a vehicle | Service, Repair or Inspection; date, reading, work, cost, supplier, bill, off the road |
 | Logistics Settings | Whether and where trip costs are posted | per company: freight, fleet costs applied, freight owed accounts |
+| Day Plan (connector) | A trip, or a depot's day, put to Maps | Queued, Ready, Failed, Applied; assigned, unassigned; road, estimate or mixed times |
 
 | Role | What it can do |
 |---|---|
 | Fleet Dispatcher | Plans and dispatches trips, keeps vehicles, drivers, depots and service history, imports fuel lines, sees every proof of delivery |
-| Driver | Reads trips, vehicles, depots and service history; records proofs of delivery (through the trip) and fuel logs |
+| Driver | Reads trips, vehicles, depots and service history; records proofs of delivery (through the trip) and fuel logs. With Maps, switches on their own phone's sharing |
 
-**Report**: Fleet Costs. **Scheduled work**: the upkeep marks vehicles whose service falls due by the day.
+**Report**: Fleet Costs. **Scheduled work**: the upkeep marks vehicles whose service falls due by the day, and a daily pull of the fuel-card statement where the connection is on. **Messages**: out for delivery, delivered.
 
 ## 🔌 Integrations
 
@@ -299,10 +321,14 @@ stay ERP's.
 | 📦 ERP delivery notes | A trip's deliveries; after dispatch they carry the vehicle's registration and "Own fleet" as transporter |
 | ↩️ ERP return notes | A collection's draft return note, submitted when the goods are collected, so they are back in stock |
 | 🏷️ ERP items | A Weight (kg) field that stops take their weight from |
+| 💶 ERP accounts | A completed trip's cost, and a carrier's freight owed, posted once as a submitted journal entry through ERP's declared operation |
+| 🗺️ Maps (connector `logistics-maps`) | Asks for a stop's place, a route plan, a share with a link per stop and a tracker, and reads the answers from Maps' events. Needs Logistics 0.7 and Maps 0.1 |
+| ⛽ A fuel-card provider | A described connection, `logistics_fuel_cards`, shipped off; the workspace points it at its provider and maps the answer |
+| 💬 Platform messages | The two customer messages, by email or text, under the platform's consent rules |
 | 📶 Ferrum offline leases | Which trips a driver's phone may keep for working offline |
 | 🔌 REST and MCP | Every record, under each person's permissions |
 
-Nothing outside Ferrum is needed. Distances are straight lines worked out on the server, so no maps key is used.
+Nothing outside Ferrum is needed. Without Maps, distances are straight lines worked out on the server. Every action declares what an agent may do with it. The Maps connector has only run against a stand-in provider: no real router, geocoder or vehicle tracker has been used with it.
 
 ## 📊 How it compares
 
@@ -315,9 +341,9 @@ and Oracle Transportation Management, the tools a company with its own delivery 
 | Trips built from the ERP's delivery documents | ✅ | 🟡 | 🟡 | ➖ | 🟡 | ✅ |
 | Collections and returns on the same trip | ✅ | ✅ | ✅ | ➖ | 🟡 | ✅ |
 | Delivery windows and late stops | ✅ | ✅ | ✅ | ➖ | 🟡 | ✅ |
-| Route optimisation on real roads | ❌ | ✅ | ✅ | ❌ | 🟡 | ✅ |
-| Road distances, ETAs and geocoding | ❌ | ✅ | ✅ | ❌ | 🟡 | ✅ |
-| Live vehicle tracking | ❌ | ✅ | ✅ | 🟡 | 🟡 | ✅ |
+| Route optimisation on real roads | 🟡 ⁵ | ✅ | ✅ | ❌ | 🟡 | ✅ |
+| Road distances, ETAs and geocoding | 🟡 ⁵ | ✅ | ✅ | ❌ | 🟡 | ✅ |
+| Live vehicle tracking | 🟡 ⁵ | ✅ | ✅ | 🟡 | 🟡 | ✅ |
 | Capacity checked before dispatch | ✅ | ✅ | ✅ | ➖ | 🟡 | ✅ |
 | Load by volume and pallets, not only weight | ✅ | 🟡 | 🟡 | ➖ | 🟡 | ✅ |
 | Driver's licence and availability checked on dispatch | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
@@ -325,6 +351,7 @@ and Oracle Transportation Management, the tools a company with its own delivery 
 | Proof of delivery with signature or photo | ✅ | ✅ | ✅ | ➖ | 🟡 | 🟡 |
 | Returns put back in stock by the proof | ✅ | ❌ | ❌ | ➖ | 🟡 | 🟡 |
 | Customer told: out for delivery, ETA, delivered | 🟡 ³ | ✅ | ✅ | ➖ | 🟡 | 🟡 |
+| Customer follows the delivery on a link | 🟡 ⁵ | ✅ | ✅ | ➖ | 🟡 | 🟡 |
 | Fuel logs and cost per kilometre | ✅ | ❌ | ❌ | ✅ | 🟡 | ❌ |
 | Fuel cards and telematics feeds | 🟡 ⁴ | ❌ | ❌ | ✅ | 🟡 | 🟡 |
 | Service reminders by date or distance | ✅ | ❌ | ❌ | ✅ | 🟡 | ❌ |
@@ -336,7 +363,7 @@ and Oracle Transportation Management, the tools a company with its own delivery 
 | Open source | ✅ | ❌ | ❌ | ❌ | 🟡 | ❌ |
 | No fee per driver or vehicle | ✅ | ❌ | ❌ | ❌ | 🟡 | ❌ |
 
-<sub>¹ Services, repairs and inspections are rows of the vehicle's history with their cost, supplier and bill (an ERP purchase invoice); workshop jobs with tasks and parts are not built. ² A trip may be given to a carrier you name, at the freight agreed and posted as owed to it; parcel carriers are ERP's carrier connections (rates, labels, tracking); no tendering or multi-leg planning. ³ Out for delivery and delivered, by templates you edit; no ETA yet. ⁴ Fuel-card statements by import or a described connection; no telematics feed. ➖ means the
+<sub>¹ Services, repairs and inspections are rows of the vehicle's history with their cost, supplier and bill (an ERP purchase invoice); workshop jobs with tasks and parts are not built. ² A trip may be given to a carrier you name, at the freight agreed and posted as owed to it; parcel carriers are ERP's carrier connections (rates, labels, tracking); no tendering or multi-leg planning. ³ Out for delivery and delivered, by templates you edit; the arrival time and link come with the Maps connector. ⁴ Fuel-card statements by import or a described connection; a telematics feed comes in through Maps (neutral payload), not run against a real feed. ⁵ Through the Maps connector and a router the workspace runs; it has only run against a stand-in provider, never a real router, geocoder or vehicle. ➖ means the
 product does not aim at it. For the leaders, 🟡 means partly, or through another edition, module or partner app.</sub>
 
 ### 🏆 Where Ferrum Logistics stands out
@@ -344,13 +371,14 @@ product does not aim at it. For the leaders, 🟡 means partly, or through anoth
 - 🔗 Trips are ERP's own delivery and return notes, and a proved collection puts goods back in stock.
 - 📶 A driver's page that keeps working without a connection, with proofs that keep the time they happened.
 - ⚖️ Dispatch that refuses an unknown load, an unlicensed driver or a vehicle already out.
-- ⛽ Delivery and fleet costs in one app, beside the books.
+- ⛽ Delivery and fleet costs in one app, posted to the books.
+- 🗺️ Optional road planning and customer links that use the workspace's own Maps services.
 - 🏠 Open source, self-hosted, no fee per driver or vehicle.
 
 ### 🚧 Where the leaders are still ahead
 
-- 🗺️ Route optimisation on real roads, ETAs, geocoding and live tracking.
-- 📣 Customer notifications with an ETA and a tracking link (the messages exist; the ETA waits for road routing).
+- 🗺️ Road routing, ETAs, geocoding and tracking have not yet run against real providers, and a phone shares only while its page is open.
+- 📣 Mature customer tracking pages and notifications.
 - 🚛 Tendering to carriers and multi-leg transport.
 - 🔧 Telematics and work orders for maintenance (the history exists).
 
@@ -361,6 +389,8 @@ product does not aim at it. For the leaders, 🟡 means partly, or through anoth
 
 ### ✅ Recently shipped
 
+- [x] **0.7.1** Fleet Costs is refused to a driver; erasing a driver empties the positions of their proofs; a stop's coordinates go with its contact on erasure.
+- [x] **0.7.0** The Maps connector: a stop's place from its address, Order the Stops on the Road, Plan the Day, customers follow their delivery, trips priced by the roads, a trip on the map and a driver's phone sharing.
 - [x] **0.6.0** Every action says what it promises; a stop's proof is one operation; a service history; a completed trip's cost posted to the books once; fuel-card lines loaded once; outside carriers; loads by volume and pallets; customers told it is out and delivered.
 - [x] **0.5.0** Upkeep is one workspace's: needs Ferrum 0.4.0.
 - [x] **0.4.4** A vehicle, a driver or a note is not given to two trips dispatched or saved at the same moment.
@@ -375,20 +405,19 @@ product does not aim at it. For the leaders, 🟡 means partly, or through anoth
 ### 🔜 Next up
 
 **Routes**
-- [ ] Road distances, travel times and an optimised order that weighs windows against driving time, through a
-  self-hosted routing engine.
-- [ ] Addresses geocoded, so stops get their position without typing it.
-- [ ] Live tracking of dispatched trips.
+- [ ] A run of the Maps connector against a real router, geocoder and vehicle tracker (today only a stand-in provider).
+- [ ] A phone that shares its position with the page closed (needs a native shell).
 
 **Customers and the books**
-- [ ] The ETA in the customer's message, and the proof sent to them.
+- [ ] The proof sent to the customer.
 - [ ] A trip's cost spread over the orders or customers it served.
+- [ ] The link inside the sent message's body checked on a real channel.
 
 ### 🔭 Later
 
 - [ ] One place for an item's weight and size shared with the warehouse.
 - [ ] Inbound trips, tendering and multi-leg transport.
-- [ ] Telematics feeds, and workshop jobs for the service history.
+- [ ] Workshop jobs for the service history.
 - [ ] Fuel logs and the records pages offline too, and photos made smaller before they are sent.
 
 ## 🚀 Install
@@ -405,6 +434,7 @@ First steps:
    while online, so it is kept for offline use.
 4. Fill **Weight (kg)**, and if you use them **Volume (m3)** and **Units to a Pallet**, on the items you deliver, so loads are known without weighing. To post trip costs, set the accounts in **Logistics Settings**.
 5. Plan a trip from submitted delivery notes, order its stops and dispatch it.
+6. To post trip costs, set the accounts in **Logistics Settings** and switch posting on. For road planning and customer links, install **Maps**, set its services up (see its README), then install **Logistics on the Map**; give each driver a phone tracker and decide per depot whether customers follow their delivery.
 
 ## 🔧 Develop
 
@@ -444,6 +474,8 @@ cargo test
 - fuel logs, services due by the kilometres and by the day, and Fleet Costs;
 - who may do what.
 
+The other suites each cover one feature: `contracts_it` (every action's promise), `proof_it`, `service_it`, `books_it`, `fuel_it`, `carrier_it`, `load_it`, `notify_it` and `maps_it` (Maps booted beside Logistics with a stand-in provider and no router). The other suites leave the connector out of their catalogs.
+
 `tests/double_booking_it.rs` dispatches fifty trips of one vehicle, then fifty of one driver, and saves fifty trips
 with one delivery note, then fifty with one return note, all at the same moment, each in its own transaction, on
 three days, and checks that each time one of them gets it.
@@ -464,7 +496,8 @@ npm run build      # into ui/dist
 
 ```text
 app.yaml          the manifest: requirements, launcher entry, Create menu, assistant
-packages/         the logistics package: depots, vehicles, drivers, trips and stops, proofs, fuel logs, service history, settings, messages
+packages/         logistics (depots, vehicles, drivers, trips and stops, proofs, fuel logs, service history, settings, messages) and logistics_maps (Day Plan and the fields it adds)
+connectors/maps/  the manifest of the connector app, "Logistics on the Map"
 src/
 ├── trips.rs      planning, ordering, weighing, dispatch, completion
 ├── pod.rs        proof of delivery, lateness, the phone's clock
@@ -472,6 +505,7 @@ src/
 ├── books.rs      a completed trip's cost in the books, once, through ERP's operation
 ├── notify.rs     the customer told: out for delivery, delivered
 ├── keys.rs       the app's vault handle, which proves its calls of ERP's operations
+├── maps.rs       the Maps connector: places, plans, shares, road pricing (live only where it is installed)
 ├── geo.rs        straight-line distances and nearest-first order
 └── site.rs       the driver's endpoint
 ui/               its own interface (React + Vite); ui/public/sw.js is the offline worker
