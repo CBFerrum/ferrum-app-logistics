@@ -1,0 +1,99 @@
+package: logistics_maps
+version: 0.1.0
+label: Logistics on the Map
+description: "A stop's place found from its address, trips ordered and a day planned across a depot's trips on the road within windows and three capacities, and each customer given a link to follow their delivery and an arrival time"
+depends: [logistics, maps]
+field_prefix: lmap_
+
+# Maps' operations it calls through the platform's gate (src/maps.rs), at the versions it was built for.
+uses:
+  - {capability: maps.map_request.create, version: "^0.1"}
+  - {capability: maps.map_request.read, version: "^0.1"}
+  - {capability: maps.route_plan.create, version: "^0.1"}
+  - {capability: maps.route_plan.read, version: "^0.1"}
+  - {capability: maps.location_share.create, version: "^0.1"}
+  - {capability: maps.location_share.stop_done, version: "^0.1"}
+  - {capability: maps.location_tracker.create, version: "^0.1"}
+
+# A dispatcher plans, and picks the tracker a driver or a vehicle's unit reports with. Where a position is, they do not see.
+roles:
+  - name: Fleet Dispatcher
+    description: Plans and dispatches trips, keeps the fleet and its drivers, and sees every proof of delivery.
+    permissions:
+      - {entity: DayPlan, read: true, write: true, create: true, export: true}
+      - {entity: LocationTracker, read: true}
+      # A customer's link is whoever holds it: dispatchers read it, a driver does not.
+      - {entity: TripStop, read_groups: [maps_private]}
+  - name: Driver
+    description: Drives trips and records what happened at each stop.
+    permissions:
+      # Their own phone, which only they switch on (Maps' rule), and nobody else's.
+      - {entity: LocationTracker, read: true, write: true, if_owner: true, read_groups: [position]}
+      - {entity: MapSettings, read: true}
+
+personal_data: []
+
+overlays:
+  - entity: Trip
+    ops:
+      - {op: add_field, column: true, field: {name: lmap_road_km, type: decimal, read_only: true, no_copy: true, label: Road Distance (km),
+          description: "From the road plan applied to it, when the router answered for the roads: the trip's cost is this distance at the vehicle's rate, else the straight line"}}
+      - {op: add_field, column: true, field: {name: lmap_plan, type: link, to: DayPlan, read_only: true, no_copy: true, label: Planned By}}
+      - {op: add_field, column: true, field: {name: lmap_share, type: link, to: LocationShare, read_only: true, no_copy: true, label: Customers Follow By}}
+      - {op: add_field, column: true, field: {name: lmap_shape, type: json, read_only: true, no_copy: true, hidden: true}}
+      - {op: add_field, column: true, field: {name: lmap_route_request, type: data, max_length: 36, read_only: true, no_copy: true, hidden: true}}
+      - op: add_action
+        action:
+          name: optimise
+          label: Order the Stops on the Road
+          permission: write
+          condition: "doc.status == 'Planned' && doc.carried_by != 'Carrier'"
+          contract:
+            agent: {money: false, destructive: false, decides: false}
+            effect: transactional_action
+            returns: {type: object, properties: {plan: {type: string, format: uuid, x-ferrum-link: DayPlan}}}
+            completion: "A day plan of this trip alone is recorded and asked of Maps (the stops' order by road time within their windows, the vehicle's three capacities and the depot's hours); it is ready to apply when Maps has answered, committed with this receipt"
+      - op: add_action
+        action:
+          name: share_location
+          label: Share My Position
+          permission: read
+          condition: "doc.status == 'Dispatched'"
+          contract:
+            agent: {money: false, destructive: false, decides: false}
+            effect: transactional_action
+            returns: {type: object, properties: {tracker: {type: string, format: uuid, x-ferrum-link: LocationTracker}}}
+            completion: "The trip's driver has a phone tracker in Maps, named on the driver's record, switched off until they read the consent text and switch it on, committed with this receipt"
+  - entity: TripStop
+    ops:
+      - {op: add_field, column: true, field: {name: lmap_located, type: select, options: [Pending, Located, Not Found, Failed], read_only: true, no_copy: true, label: Place Found,
+          description: "Empty: its place was typed. Located: Maps found it from the address"}}
+      - {op: add_field, column: true, field: {name: lmap_geocode_request, type: data, max_length: 36, read_only: true, no_copy: true, hidden: true}}
+      - {op: add_field, column: true, field: {name: lmap_address_digest, type: data, max_length: 64, read_only: true, no_copy: true, hidden: true, perm_group: maps_private}}
+      - {op: add_field, column: true, field: {name: lmap_planned_arrival, type: datetime, read_only: true, no_copy: true, label: Planned Arrival}}
+      - {op: add_field, column: true, field: {name: lmap_leg_seconds, type: int, read_only: true, no_copy: true, label: Seconds From the Stop Before}}
+      - {op: add_field, column: true, field: {name: lmap_eta, type: datetime, read_only: true, no_copy: true, label: Arrival Now}}
+      - {op: add_field, column: true, field: {name: lmap_link, type: data, max_length: 300, read_only: true, no_copy: true, perm_group: maps_private, label: Customer's Link,
+          description: "What its customer follows: whoever has it sees this stop's arrival, and nothing else"}}
+  - entity: Depot
+    ops:
+      - {op: add_field, column: true, field: {name: lmap_notify_customers, type: check, default: true, label: Customers Follow Their Delivery,
+          description: "A trip going out from here gives each customer a link to follow it and an arrival time"}}
+      - op: add_action
+        action:
+          name: plan_day
+          label: Plan the Day
+          permission: write
+          params:
+            - {name: date, type: date, label: Day, required: true}
+          contract:
+            agent: {money: false, destructive: false, decides: false}
+            effect: transactional_action
+            returns: {type: object, properties: {plan: {type: string, format: uuid, x-ferrum-link: DayPlan}}}
+            completion: "A day plan of every planned trip of this depot on the day is recorded and asked of Maps: each trip a vehicle, every stop a job, within windows, the depot's hours and the vehicles' three capacities; it is ready to apply when Maps has answered, committed with this receipt"
+  - entity: Driver
+    ops:
+      - {op: add_field, column: true, field: {name: lmap_tracker, type: link, to: LocationTracker, label: Phone Tracker, description: "Where the driver's phone reports, once they switch it on"}}
+  - entity: Vehicle
+    ops:
+      - {op: add_field, column: true, field: {name: lmap_tracker, type: link, to: LocationTracker, label: Vehicle Unit, description: "The unit in the vehicle that reports where it is"}}

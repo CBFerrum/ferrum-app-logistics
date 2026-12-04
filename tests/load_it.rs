@@ -122,4 +122,13 @@ async fn scenario() {
     let stop = w.get("Trip", with_contact).await["stops"][0].clone();
     assert!(stop["contact_email"].as_str().is_none_or(str::is_empty) && stop["contact_phone"].as_str().is_none_or(str::is_empty), "{stop}");
     assert_eq!(stop["address"], "Ana's Cafe, 1 Airport Road", "the rest of the stop stays");
+
+    // erasing_a_stops_contact_empties_its_coordinates: where the customer is goes with the contact
+    let (nia, _) = trip_of(None, plain, "2026-11-16", json!({"contact_email": "nia@client.test", "latitude": "13.05", "longitude": "77.7"})).await;
+    let (oli, _) = trip_of(None, plain, "2026-11-17", json!({"contact_email": "oli@client.test", "latitude": "12.9", "longitude": "77.6"})).await;
+    w.k.erase_personal_data(&w.admin, "nia@client.test", "asked to be forgotten").await.expect("erased");
+    let (first, second) = (w.get("Trip", nia).await["stops"][0].clone(), w.get("Trip", oli).await["stops"][0].clone());
+    assert!(first["latitude"].is_null() && first["longitude"].is_null(), "the erased contact's place is gone: {first}");
+    assert_eq!(first["address"], "Ana's Cafe, 1 Airport Road", "the rest of the stop stays");
+    assert_eq!((dec(&second["latitude"]), dec(&second["longitude"])), (12.9, 77.6), "another contact's stop keeps its place");
 }

@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "@ferrum/client";
 import type { OfflineEnv } from "@ferrum/client";
+import { leftOut, movesOf } from "./DayPlan";
 import { outcomes, windowLabel } from "./Drive";
-import { progress, TRIP_TONES } from "./Home";
+import { progress, TRIP_TONES, type Row } from "./Home";
+import { fresh, mayShare, switchParams } from "./location";
+import { canOptimise, linesOfTrip, markersOfTrip } from "./TripMap";
 import { loadTrips, missing, overlay, proofParams, sendProof, unreachable, type Proof } from "./offline";
 
 /** A device that may keep things: a lease until next year, and storage in memory. */
@@ -122,5 +125,70 @@ describe("working offline", () => {
 describe("the trips' badges", () => {
   it("takes a trip's tone from its status", () => {
     expect(TRIP_TONES).toEqual({ Planned: "neutral", Dispatched: "blue", Completed: "green", Cancelled: "neutral" });
+  });
+});
+
+describe("with Maps", () => {
+  const trip = (extra: Record<string, unknown> = {}): Row => ({
+    id: "t1",
+    number: "TRP-1",
+    status: "Planned",
+    carried_by: "Own Fleet",
+    lmap_share: null,
+    stops: [
+      { id: "b", sequence: 2, address: "Second", latitude: "13.000000", longitude: "77.600000", status: "Pending" },
+      { id: "a", sequence: 1, address: "First", latitude: "12.900000", longitude: "77.500000", status: "Delivered" },
+      { id: "c", sequence: 3, address: "No place yet", latitude: null, longitude: null },
+    ],
+    ...extra,
+  });
+
+  it("shows the stops in order on the map, and the road between them once it is drawn", () => {
+    const markers = markersOfTrip(trip());
+    expect(markers.map((m) => [m.id, m.label, m.status])).toEqual([
+      ["a", "1. First", "Delivered"],
+      ["b", "2. Second", "Pending"],
+    ]);
+    expect(markers[0]).toMatchObject({ lat: 12.9, lng: 77.5, kind: "stop" });
+    expect(linesOfTrip(trip())).toEqual([]);
+    expect(linesOfTrip(trip({ lmap_shape: { shapes: ["abc", "", "def"], precision: 5 } })).map((l) => [l.polyline, l.precision])).toEqual([["abc", 5], ["def", 5]]);
+    expect(linesOfTrip(trip({ lmap_shape: { shapes: ["abc"] } }))[0].precision).toBe(6);
+  });
+
+  it("offers the road order only on a planned trip of our own fleet that has stops, where the connector is installed", () => {
+    expect(canOptimise(trip())).toBe(true);
+    expect([canOptimise(trip({ status: "Dispatched" })), canOptimise(trip({ status: "Completed" })), canOptimise(trip({ carried_by: "Carrier" })), canOptimise(trip({ stops: [] }))]).toEqual([false, false, false, false]);
+    const plain = { ...trip() } as Record<string, unknown>;
+    delete plain.lmap_share;
+    expect(canOptimise(plain as Row)).toBe(false);
+  });
+
+  it("shows the moves a day plan makes before it is applied, and what it left out", () => {
+    const first = { id: "t1", number: "TRP-1", stops: [{ id: "a", sequence: 1, address: "A" }, { id: "b", sequence: 2, address: "B" }] };
+    const second = { id: "t2", number: "TRP-2", stops: [{ id: "c", sequence: 1, address: "C" }, { id: "d", sequence: 2, address: "D" }] };
+    const plan = {
+      id: "p",
+      status: "Ready",
+      result: {
+        routes: [
+          { vehicle: "t1", stops: [{ job: "a", arrive: "2026-11-20T09:10:00+00:00" }] },
+          { vehicle: "t2", stops: [{ job: "b", arrive: "2026-11-20T09:40:00+00:00" }, { job: "c" }] },
+        ],
+        unassigned: [{ job: "d", reasons: ["CAPACITY_CONSTRAINT"] }],
+      },
+    };
+    expect(movesOf(plan, [first, second])).toEqual([{ stop: "b", address: "B", from: "TRP-1", to: "TRP-2", arrive: "2026-11-20T09:40:00+00:00" }]);
+    expect(leftOut(plan, [first, second])).toEqual([{ stop: "d", address: "D", reasons: ["CAPACITY_CONSTRAINT"] }]);
+    expect(movesOf({ id: "q", result: null }, [first, second])).toEqual([]);
+  });
+
+  it("switches a driver's phone on only with the words they read, and keeps no point older than a day", () => {
+    const consent = { text: "While you share, your position is sent every few seconds.", version: 3 };
+    expect(switchParams(false, null)).toEqual({ on: false });
+    expect(() => switchParams(true, null)).toThrow();
+    expect(switchParams(true, consent)).toEqual({ on: true, consent_version: 3 });
+    expect([mayShare(null, consent), mayShare("tr", null), mayShare("tr", { text: "  ", version: 1 }), mayShare("tr", consent)]).toEqual([false, false, false, true]);
+    const now = Date.parse("2026-11-20T12:00:00Z");
+    expect(fresh([{ lat: 1, lng: 1, at: "2026-11-19T11:00:00Z" }, { lat: 2, lng: 2, at: "2026-11-20T11:59:00Z" }], now).map((p) => p.lat)).toEqual([2]);
   });
 });

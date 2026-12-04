@@ -5,11 +5,12 @@
 // connection: the trips are kept on the phone, and a proof is kept there with when it happened
 // until it is sent (./offline). Fuel is logged with a connection.
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as Pointer } from "react";
-import { errorMessage, formatMoment, newKey, todayIso, t as tr, isolate } from "@ferrum/client";
+import { api, docPath, errorMessage, formatDateTime, formatMoment, newKey, todayIso, t as tr, isolate } from "@ferrum/client";
 import { Alert, Badge, Button, ButtonLink, Dialog, Field, HomeSection, HomeSkeleton, LoadFailed, PageHead, PageStack, StatePanel, StatusBadge, toast, type Tone } from "@ferrum/kit";
 import type { Row } from "./Home";
+import { type Consent, mayShare, switchParams, useSharing } from "./location";
 import { flush, forgetProof, keepProof, keptProofs, loadTrips, missing, overlay, sendProof, unreachable, type Proof } from "./offline";
 
 // TripStop.status as stored (packages/logistics/entities).
@@ -94,6 +95,7 @@ export function Drive() {
               {tr("Stop {stop}'s proof was not taken: {refused}", { stop: p.stop, refused: String(p.refused) })}
             </Alert>
           ))}
+        {!q.data.asOf && q.data.trips.some((x) => "lmap_share" in x) && <PhoneSharing trip={q.data.trips[0]} />}
         {!q.data.trips.length && <StatePanel kind="empty" title={tr("No trip out for you today")} />}
         {overlay(q.data.trips, proofs).map((t) => (
           <HomeSection key={t.id} title={isolate(String(t.number ?? ""))}>
@@ -145,6 +147,60 @@ export function Drive() {
         />
       )}
     </>
+  );
+}
+
+/** Where this driver's phone is shared, when the workspace has Maps (its trips carry the connector's fields): the words they read
+ *  first, one switch they press themselves, and their position sent while this page is open. Nothing is shared until they do,
+ *  and only they can: Maps refuses anyone else. Needs a connection; the proofs below do not. */
+function PhoneSharing({ trip }: { trip: Row }) {
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: ["logistics", "phone"],
+    queryFn: async () => {
+      const [mine, consent] = await Promise.all([api.get<{ tracker: string | null }>("/api/app/logistics/drive", { day: todayIso() }), api.get<Consent>("/api/app/maps/consent").catch(() => null)]);
+      const row = mine.tracker ? await api.get<Row>(docPath("LocationTracker", mine.tracker)).catch(() => null) : null;
+      return { tracker: mine.tracker ?? null, row, consent };
+    },
+  });
+  const refresh = () => void qc.invalidateQueries({ queryKey: ["logistics", "phone"] });
+  const stopped = useCallback(() => refresh(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const on = q.data?.row?.sharing === "On";
+  const watching = useSharing(q.data?.tracker ?? "", on, stopped);
+  const fail = (e: unknown) => toast(errorMessage(e), "error");
+  const setUp = useMutation({ mutationFn: () => api.post(docPath("Trip", trip.id, "actions", "share_location"), {}, { idempotencyKey: newKey() }), onSuccess: refresh, onError: fail });
+  const flip = useMutation({
+    mutationFn: (v: boolean) => api.post(docPath("LocationTracker", String(q.data?.tracker), "actions", "switch"), switchParams(v, q.data?.consent ?? null), { idempotencyKey: newKey() }),
+    onSuccess: refresh,
+    onError: fail,
+  });
+  if (q.isPending || q.isError) return null;
+  const { tracker, row, consent } = q.data;
+  return (
+    <section className="stack" aria-label={tr("Share my position")}>
+      <h2 className="text-base font-medium">{tr("Share my position")}</h2>
+      {tracker === null ? (
+        <Button loading={setUp.isPending} onClick={() => setUp.mutate()}>
+          {tr("Set up sharing on this phone")}
+        </Button>
+      ) : (
+        <>
+          {consent ? <p className="whitespace-pre-line text-sm">{isolate(consent.text)}</p> : <Alert tone="info">{tr("Your workspace has not written what sharing means yet: ask a Maps manager.")}</Alert>}
+          {on && typeof row?.sharing_until === "string" && <p className="text-sm text-muted-foreground">{tr("Sharing until {time}", { time: formatDateTime(row.sharing_until) })}</p>}
+          {on && watching.state === "denied" && <Alert tone="warning">{tr("Allow this page to use your location, then try again.")}</Alert>}
+          {on && watching.state === "unsupported" && <Alert tone="warning">{tr("This device cannot tell where it is.")}</Alert>}
+          {on ? (
+            <Button loading={flip.isPending} onClick={() => flip.mutate(false)}>
+              {tr("Stop sharing")}
+            </Button>
+          ) : (
+            <Button variant="primary" loading={flip.isPending} disabled={!mayShare(tracker, consent)} onClick={() => flip.mutate(true)}>
+              {tr("I agree and share")}
+            </Button>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 

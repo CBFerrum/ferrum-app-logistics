@@ -356,7 +356,8 @@ impl DocHook for TripHook {
                 for note in rows(doc, "stops").iter().filter_map(|r| id(r, "delivery_note")) {
                     hc.kernel.set_values_tx(&system, hc.tx, "DeliveryNote", note, obj(json!({"vehicle_no": vehicle_no, "transporter": transporter}))).await?;
                 }
-                // The customers are told it is out, once each stop.
+                // Where Maps is installed each customer has a link first, then the customers are told it is out, once each stop.
+                crate::maps::on_dispatch(hc, trip).await?;
                 crate::notify::out_for_delivery(hc, trip).await?;
                 Ok(Some(json!({"status": "Dispatched"})))
             }
@@ -373,7 +374,8 @@ impl DocHook for TripHook {
                     .fetch_optional(&mut **hc.tx)
                     .await?
                     .flatten();
-                let km = doc.get("distance_km").filter(|v| !v.is_null()).map(|_| d(doc, "distance_km"));
+                // By the roads where the router gave the trip's, else the straight line.
+                let km = ["lmap_road_km", "distance_km"].into_iter().find(|k| doc.get(*k).is_some_and(|v| !v.is_null())).map(|k| d(doc, k));
                 // A carrier's trip costs what was agreed with it, when something was.
                 let cost = if s(doc, "carried_by") == Some("Carrier") {
                     Some(d(doc, "agreed_freight")).filter(|f| *f > Decimal::ZERO).map(|f| money(f.round_dp(2)))

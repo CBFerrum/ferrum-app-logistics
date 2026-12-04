@@ -53,6 +53,10 @@ mountApp({
       children: [
         { index: true, lazy: () => import("./Home").then((m) => ({ Component: m.Home })) },
         { path: "drive", lazy: () => import("./Drive").then((m) => ({ Component: m.Drive })) },
+        // With Maps: a trip on the map, and a depot's day planned across its trips.
+        { path: "trip/:id", lazy: () => import("./TripMap").then((m) => ({ Component: m.TripMap })) },
+        { path: "day", lazy: () => import("./DayPlan").then((m) => ({ Component: m.DayStart })) },
+        { path: "day/:id", lazy: () => import("./DayPlan").then((m) => ({ Component: m.DayPlan })) },
         { path: "e/:entity", lazy: page("ListView") },
         { path: "e/:entity/:id", lazy: page("FormView") },
         { path: "r/:name", lazy: page("ReportView") },

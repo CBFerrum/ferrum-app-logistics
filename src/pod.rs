@@ -37,7 +37,7 @@ fn zone(ctx: &Ctx) -> chrono_tz::Tz {
 }
 
 /// Whether `email` drives the trip, as its driver's record says.
-async fn drives(hc: &mut HookCtx<'_>, trip: &Doc) -> Result<bool> {
+pub(crate) async fn drives(hc: &mut HookCtx<'_>, trip: &Doc) -> Result<bool> {
     let Some(driver) = id(trip, "driver") else { return Ok(false) };
     let email: Option<String> = sqlx::query_scalar("select email from e_driver where tenant_id = $1 and id = $2")
         .bind(hc.ctx.tenant)
@@ -200,6 +200,12 @@ impl DocHook for ProofHook {
             })
             .collect();
         hc.kernel.update_tx(&system, hc.tx, "Trip", trip_id, crate::obj(json!({"stops": stops})), None).await?;
+        // Where a share follows the trip, this stop's link is ended.
+        if crate::maps::installed(hc.ctx)
+            && let Some(stop) = rows(&trip, "stops").into_iter().find(|r| r.get("sequence").and_then(Value::as_i64) == Some(n))
+        {
+            crate::maps::on_proof(hc, &trip, &stop, outcome).await?;
+        }
         // The goods collected are back in stock: their return note submitted.
         if let Some(note) = back {
             hc.kernel.submit_tx(&system, hc.tx, "DeliveryNote", note, None).await?;

@@ -50,7 +50,7 @@ impl Yard {
         sqlx::raw_sql("drop schema if exists public cascade; create schema public;").execute(&db.pool).await.expect("reset");
         let mut packages = ferrum_domain::packages().expect("platform packages");
         packages.extend(ferrum_app_erp::packages().expect("ERP's packages"));
-        packages.extend(ferrum_app_logistics::packages().expect("app packages"));
+        packages.extend(ferrum_app_logistics::packages().expect("app packages").into_iter().filter(|p| p.name() != "logistics_maps"));
         let mut hooks = HookRegistry::default();
         ferrum_domain::register(&mut hooks);
         hooks.app("erp", &[], ferrum_app_erp::register);

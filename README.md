@@ -7,7 +7,7 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-0.6.0-1d4ed8?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.7.1-1d4ed8?style=flat-square)](CHANGELOG.md)
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue?style=flat-square)](LICENSE)
 [![Ferrum platform](https://img.shields.io/badge/runs%20on-Ferrum-2f5bea?style=flat-square)](https://github.com/CBFerrum/Ferrum)
 ![Rust](https://img.shields.io/badge/Rust-server-b7410e?style=flat-square&logo=rust)
@@ -195,7 +195,7 @@ ERP's), find road routes or track vehicles live; distances are straight lines.
   reference keeps a line once, whether it is imported or pulled by the (off) connection `logistics_fuel_cards`, which a
   workspace points at its card provider; a loaded line is kept as it came and obeys the odometer like a typed one.
 - **Fleet Costs** report: each vehicle's completed trips over a range of days, their distance and cost, and its fuel,
-  service cost, litres, kilometres by the odometer and litres per 100 km.
+  service cost, litres, kilometres by the odometer and litres per 100 km. It is a Fleet Dispatcher's report: a driver is refused it.
 - **The books**: in Logistics Settings an administrator names, for each company, the freight account and the fleet
   costs applied account (and a freight owed account for carriers), and switches posting on. A completed trip's cost is
   then posted as one submitted journal entry through ERP's declared operation, once per trip; if the books refuse (a
@@ -228,7 +228,7 @@ lists, forms, search, filters, exports and history.
 - **Fleet Dispatcher** plans and dispatches trips, keeps the fleet and its drivers, and sees every proof of
   delivery. **Driver** reads trips, vehicles and depots, and records proofs and fuel.
 - **Personal data**: a person's request finds a driver by email, phone or name, and an erasure takes their name,
-  contact and licence details away.
+  contact and licence details away, and the position of where their phone was at each proof goes with them (the proof itself stays as it was recorded).
 - **The assistant** knows how trips, stops, proofs and fuel work in these pages and suggests questions to start
   with ("Which stops failed this week, and why?").
 - **English, Arabic and Hindi**, pages mirrored right to left; a workspace can use its own words.

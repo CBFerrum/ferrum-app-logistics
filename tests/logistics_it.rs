@@ -117,7 +117,7 @@ async fn scenario() {
     sqlx::raw_sql("drop schema if exists public cascade; create schema public;").execute(&db.pool).await.expect("reset");
     let mut packages = ferrum_domain::packages().expect("platform packages");
     packages.extend(ferrum_app_erp::packages().expect("ERP's packages"));
-    packages.extend(ferrum_app_logistics::packages().expect("app packages"));
+    packages.extend(ferrum_app_logistics::packages().expect("app packages").into_iter().filter(|p| p.name() != "logistics_maps"));
     let catalog = Catalog::from_packages(packages).expect("catalog");
     let mut hooks = HookRegistry::default();
     ferrum_domain::register(&mut hooks);
@@ -481,6 +481,12 @@ async fn scenario() {
     assert!((dec(&row["distance_km"]) - trips.iter().map(|t| dec(&t["distance_km"])).sum::<f64>()).abs() < 0.001, "{row}");
     let idle = ferrum_domain::reports::run(&k, &dispatcher, "logistics_fleet_costs", &range(bike)).await.expect("fleet costs");
     assert_eq!((idle["rows"][0]["trips"].as_i64(), idle["rows"][0]["driven_km"].as_i64()), (Some(0), None), "nothing completed, nothing logged");
+
+    // fleet_costs_is_refused_to_a_driver: every vehicle's cost is a dispatcher's report
+    let driver_run = ferrum_domain::reports::run(&k, &dan, "logistics_fleet_costs", &range(van1)).await;
+    assert!(matches!(&driver_run, Err(ferrum_kernel::Error::Forbidden(m)) if m.contains("Fleet Dispatcher's report")), "{driver_run:?}");
+    let again = ferrum_domain::reports::run(&k, &dispatcher, "logistics_fleet_costs", &range(van1)).await.expect("the dispatcher still reads it");
+    assert_eq!(again["rows"], costs["rows"], "the same figures");
 
     // ───────────── who may do what ─────────────
     refused(t.k.insert(&dan, "Trip", obj(trip(van1, dan_d, json!([])))).await, "forbidden", "");
